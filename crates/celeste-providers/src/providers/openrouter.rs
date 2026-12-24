@@ -16,14 +16,7 @@ impl chat::Dialect for OpenRouter {
     // OpenRouter can repeat the terminal choice with an empty assistant delta
     // on the final usage event. Never accept new content or a changed stop reason.
     fn is_usage_trailer(&self, choice: &Value, stop: &StopReason) -> bool {
-        let repeated = matches!(
-            (choice["finish_reason"].as_str(), stop),
-            (Some("tool_calls"), StopReason::ToolUse)
-                | (Some("stop"), StopReason::EndTurn)
-                | (Some("length"), StopReason::MaxTokens)
-                | (Some("content_filter"), StopReason::ContentFilter)
-        );
-        repeated
+        chat::repeats_stop(choice, stop)
             && choice["delta"].as_object().is_some_and(|delta| {
                 delta.iter().all(|(key, value)| match key.as_str() {
                     "content" => value == "" || value.is_null(),

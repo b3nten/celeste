@@ -120,6 +120,16 @@ fn append(d: &dyn Dialect, model: &ModelSpec, m: &Message, out: &mut Vec<Value>)
     out.push(message);
 }
 
+pub(crate) fn repeats_stop(choice: &Value, stop: &StopReason) -> bool {
+    matches!(
+        (choice["finish_reason"].as_str(), stop),
+        (Some("tool_calls"), StopReason::ToolUse)
+            | (Some("stop"), StopReason::EndTurn)
+            | (Some("length"), StopReason::MaxTokens)
+            | (Some("content_filter"), StopReason::ContentFilter)
+    )
+}
+
 // Decode the envelope strictly; leave vendor-specific delta fields to the dialect.
 #[derive(serde::Deserialize)]
 struct Chunk<'a> {

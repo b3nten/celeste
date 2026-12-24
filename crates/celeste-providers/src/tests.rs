@@ -340,6 +340,38 @@ fn responses_replay_interleaves_reasoning_and_calls_only_on_the_original_model()
 }
 
 #[test]
+fn fireworks_accepts_only_empty_usage_choices_after_stop() {
+    let started = || {
+        let mut state = decoder(Fireworks);
+        state
+            .event(&json!({"choices":[{"finish_reason":"stop","delta":{"content":"ok"}}]}))
+            .unwrap();
+        state
+    };
+    let mut trailer = json!({"choices":[{"index":0,"finish_reason":"stop",
+        "delta":{"role":"assistant","content":"","tool_calls":null}}],
+        "usage":{"prompt_tokens":10,"completion_tokens":3}});
+    for reason in [json!("stop"), json!(null)] {
+        trailer["choices"][0]["finish_reason"] = reason;
+        let mut state = started();
+        assert!(state.event(&trailer).unwrap().is_empty());
+        let answer = state.finish().unwrap();
+        assert_eq!(answer.stop, Some(StopReason::EndTurn));
+        assert_eq!(answer.usage.unwrap().total(), 13);
+    }
+    for choice in [
+        json!({"finish_reason":"length","delta":{}}),
+        json!({"delta":{"content":"late"}}),
+        json!({"delta":{"tool_calls":[{}]}}),
+        json!({"delta":{"reasoning_content":"late"}}),
+    ] {
+        trailer["choices"][0] = choice;
+        assert!(started().event(&trailer).is_err());
+    }
+    assert!(started().event(&json!({"choices":[{"delta":{}}]})).is_err());
+}
+
+#[test]
 fn router_usage_can_repeat_a_terminal_choice_but_not_add_output() {
     let mut state = decoder(OpenRouter);
     state

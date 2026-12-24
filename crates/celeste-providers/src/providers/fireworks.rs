@@ -6,6 +6,19 @@ use serde_json::{Value, json};
 pub struct Fireworks;
 
 impl chat::Dialect for Fireworks {
+    // A usage-only chunk may retain choice zero with a repeated or null finish reason.
+    fn is_usage_trailer(&self, choice: &Value, stop: &celeste_core::StopReason) -> bool {
+        (choice["finish_reason"].is_null() || chat::repeats_stop(choice, stop))
+            && choice["delta"].as_object().is_some_and(|delta| {
+                delta.iter().all(|(key, value)| match key.as_str() {
+                    "role" => value.is_null() || value == "assistant",
+                    "content" | "reasoning" | "reasoning_content" => value.is_null() || value == "",
+                    "tool_calls" => value.is_null() || value.as_array().is_some_and(Vec::is_empty),
+                    _ => value.is_null(),
+                })
+            })
+    }
+
     fn replay(&self, message: &celeste_core::Message, wire: &mut Value) {
         if let Some(text) = message.reasoning() {
             wire["reasoning_content"] = json!(text);
