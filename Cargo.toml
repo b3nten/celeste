@@ -1,0 +1,66 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/celeste-auth",
+    "crates/celeste-chat",
+    "crates/celeste-core",
+    "crates/celeste-media",
+    "crates/celeste-providers",
+    "crates/celeste-agent",
+    "crates/celeste-tools",
+    "crates/celeste-sandbox",
+    "crates/celeste-client",
+    "crates/celeste-protocol",
+    "crates/celeste-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+celeste-auth = { path = "crates/celeste-auth" }
+celeste-chat = { path = "crates/celeste-chat" }
+celeste-core = { path = "crates/celeste-core" }
+celeste-media = { path = "crates/celeste-media" }
+celeste-tools = { path = "crates/celeste-tools" }
+celeste-sandbox = { path = "crates/celeste-sandbox" }
+celeste-client = { path = "crates/celeste-client" }
+celeste-protocol = { path = "crates/celeste-protocol" }
+celeste-agent = { path = "crates/celeste-agent" }
+celeste-server = { path = "crates/celeste-server" }
+tokio = { version = "1.54.1", features = ["full"] }
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+clap = { version = "4.6.10", features = ["derive"] }
+ron = "0.12"
+libc = "0.2"
+futures-core = "0.3.34"
+futures-util = "0.3.34"
+async-trait = "0.1"
+celeste-providers = { path = "crates/celeste-providers" }
+tempfile = "3"
+
+[package]
+name = "celeste"
+version.workspace = true
+edition.workspace = true
+default-run = "celeste"
+
+[dependencies]
+celeste-chat.workspace = true
+celeste-client.workspace = true
+rpassword = "7.5"
+celeste-core.workspace = true
+celeste-providers.workspace = true
+celeste-server.workspace = true
+clap.workspace = true
+ron.workspace = true
+tempfile.workspace = true
+time = "0.3"
+libc.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+celeste-core = { workspace = true, features = ["testing"] }

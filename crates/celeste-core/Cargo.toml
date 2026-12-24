@@ -1,0 +1,17 @@
+[package]
+name = "celeste-core"
+version.workspace = true
+edition.workspace = true
+
+[features]
+testing = []
+
+[dependencies]
+async-trait.workspace = true
+base64 = "0.23"
+futures-core.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true

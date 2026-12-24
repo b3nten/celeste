@@ -1,0 +1,18 @@
+[package]
+name = "celeste-providers"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+celeste-core.workspace = true
+async-trait.workspace = true
+async-stream = "0.3"
+base64 = "0.23"
+serde.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+reqwest = { version = "0.13", features = ["json"] }
+
+[dev-dependencies]
+ron.workspace = true
+futures-util.workspace = true

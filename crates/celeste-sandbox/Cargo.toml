@@ -1,0 +1,12 @@
+[package]
+name = "celeste-sandbox"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libc.workspace = true
+tokio.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+seccompiler = "0.5"

@@ -1,0 +1,20 @@
+[package]
+name = "celeste-auth"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["keychain"]
+keychain = ["dep:keyring"]
+
+[dependencies]
+axum = "0.8"
+base64 = "0.23"
+getrandom = "0.4"
+reqwest = { version = "0.13", features = ["form"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tokio.workspace = true
+webbrowser = "1"
+keyring = { version = "4.2", default-features = false, features = ["v1"], optional = true }

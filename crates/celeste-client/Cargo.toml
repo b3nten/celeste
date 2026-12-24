@@ -1,0 +1,22 @@
+[package]
+name = "celeste-client"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-stream = "0.3"
+async-trait.workspace = true
+celeste-core.workspace = true
+celeste-protocol.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+ron.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite = "0.29"
+tokio-util = { version = "0.7", features = ["codec", "io"] }

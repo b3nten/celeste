@@ -1,0 +1,9 @@
+[submodule "reference/rust-genai"]
+	path = reference/rust-genai
+	url = git@github.com:jeremychone/rust-genai.git
+[submodule "reference/maki"]
+	path = reference/maki
+	url = git@github.com:tontinton/maki.git
+[submodule "reference/codex"]
+	path = reference/codex
+	url = git@github.com:openai/codex.git

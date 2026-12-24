@@ -1,0 +1,34 @@
+[package]
+name = "celeste-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+celeste-providers.workspace = true
+async-stream = "0.3"
+async-trait.workspace = true
+axum = { version = "0.8", features = ["ws"] }
+celeste-auth.workspace = true
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+reqwest = "0.13"
+rusqlite = { version = "0.37", features = ["bundled"] }
+celeste-tools.workspace = true
+celeste-core.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+ron.workspace = true
+thiserror.workspace = true
+celeste-agent.workspace = true
+celeste-protocol.workspace = true
+futures-util.workspace = true
+tempfile.workspace = true
+getrandom = "0.4"
+
+[dev-dependencies]
+celeste-core = { workspace = true, features = ["testing"] }
+celeste-client.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
