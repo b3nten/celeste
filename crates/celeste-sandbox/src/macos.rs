@@ -48,6 +48,8 @@ const PROFILE_START: &str = r#"
 (version 1)
 (deny default)
 (allow process-exec process-fork sysctl-read)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
 (deny syscall-unix (syscall-number SYS_setsid SYS_setpgid SYS_socket))
 (allow file-read* file-map-executable
     (literal "/")
@@ -57,28 +59,60 @@ const PROFILE_START: &str = r#"
     (subpath "/usr/share")
     (subpath "/System/Library")
     (subpath "/private/etc/ssl")
+    (literal "/private/etc/localtime")
     (literal "/private/var/select/sh" "/private/var/db/xcode_select_link")
-    (literal "/dev/zero" "/dev/random" "/dev/urandom")
+    (literal "/dev/zero" "/dev/random" "/dev/urandom" "/dev/fd")
 "#;
 
-const PROFILE_WRITABLE_END: &str = r#"(allow file-read* file-write-data (literal "/dev/null"))
+const PROFILE_WRITABLE_END: &str = r#"(allow file-read* file-write-data (literal "/dev/null") (subpath "/dev/fd"))
 (allow file-read* file-write* file-map-executable
     (subpath (param "WORKSPACE"))
     (subpath (param "SCRATCH")))
 "#;
 
-const PROFILE_READ_ONLY_END: &str = r#"(allow file-read* file-write-data (literal "/dev/null"))
+const PROFILE_READ_ONLY_END: &str = r#"(allow file-read* file-write-data (literal "/dev/null") (subpath "/dev/fd"))
 (allow file-read* file-map-executable
     (subpath (param "WORKSPACE")))
 (allow file-read* file-write* file-map-executable
     (subpath (param "SCRATCH")))
+(deny file-link file-clone)
 "#;
 
 const PROFILE_END: &str = r#"(deny file-write-unlink (literal (param "WORKSPACE")) (literal (param "SCRATCH")))
 "#;
 
-pub fn temp(dir: &TempDir) -> &Path {
-    dir.path()
+const SYSTEM_METADATA_TARGETS: &[&str] = &[
+    "/System/Library",
+    "/private/etc/ssl",
+    "/private/etc/localtime",
+    "/private/var/select/sh",
+    "/private/var/db/xcode_select_link",
+    "/dev/fd",
+];
+
+#[derive(Debug)]
+pub(crate) struct CargoShim {
+    _dir: TempDir,
+    path: PathBuf,
+}
+
+pub struct Scratch {
+    _dir: TempDir,
+    home: PathBuf,
+    tmp: PathBuf,
+    cargo_home: PathBuf,
+}
+
+pub fn home(scratch: &Scratch) -> &Path {
+    &scratch.home
+}
+
+pub fn temp(scratch: &Scratch) -> &Path {
+    &scratch.tmp
+}
+
+pub fn cargo_home(scratch: &Scratch) -> &Path {
+    &scratch.cargo_home
 }
 
 fn parameter(key: &str, path: &Path) -> OsString {
@@ -87,24 +121,63 @@ fn parameter(key: &str, path: &Path) -> OsString {
     value
 }
 
-pub fn launcher(sandbox: &Sandbox, cwd: &Path, access: &Access) -> io::Result<(Command, TempDir)> {
-    let scratch = tempfile::Builder::new()
+fn ensure_cargo_shim(sandbox: &Sandbox, access: &Access) -> io::Result<Option<PathBuf>> {
+    if access.cargo_registry.is_none() && access.cargo_git.is_none() {
+        return Ok(None);
+    }
+    let mut guard = sandbox
+        .cargo_home
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(shim) = guard.as_ref() {
+        return Ok(Some(shim.path.clone()));
+    }
+    let dir = tempfile::Builder::new()
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .tempdir_in("/private/tmp")?;
-    let cargo = scratch.path().join(".cargo");
-    fs::create_dir_all(&cargo)?;
     for (name, source) in [
         ("registry", &access.cargo_registry),
         ("git", &access.cargo_git),
     ] {
         if let Some(source) = source {
-            std::os::unix::fs::symlink(source, cargo.join(name))?;
+            std::os::unix::fs::symlink(source, dir.path().join(name))?;
         }
+    }
+    let path = dir.path().canonicalize()?;
+    *guard = Some(CargoShim {
+        _dir: dir,
+        path: path.clone(),
+    });
+    Ok(Some(path))
+}
+
+pub fn launcher(sandbox: &Sandbox, cwd: &Path, access: &Access) -> io::Result<(Command, Scratch)> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let scratch = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in("/private/tmp")?;
+    let home = scratch.path().join("home");
+    let tmp = scratch.path().join("tmp");
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder.create(&home)?;
+    builder.create(&tmp)?;
+
+    let cargo_shim = ensure_cargo_shim(sandbox, access)?;
+    let cargo_home = cargo_shim
+        .clone()
+        .unwrap_or_else(|| scratch.path().join(".cargo"));
+
+    let mut read_paths: Vec<&Path> = access.read_paths.iter().map(PathBuf::as_path).collect();
+    if let Some(shim) = cargo_shim.as_deref() {
+        read_paths.push(shim);
     }
 
     let mut ancestors: Vec<PathBuf> = Vec::new();
     let mut bases = vec![sandbox.root.as_path(), scratch.path()];
-    bases.extend(access.read_paths.iter().map(PathBuf::as_path));
+    bases.extend(read_paths.iter().copied());
+    bases.extend(SYSTEM_METADATA_TARGETS.iter().map(Path::new));
     for base in bases {
         for ancestor in base.ancestors().skip(1) {
             if ancestor.parent().is_none() {
@@ -117,7 +190,7 @@ pub fn launcher(sandbox: &Sandbox, cwd: &Path, access: &Access) -> io::Result<(C
     }
 
     let mut profile = String::from(PROFILE_START);
-    for index in 0..access.read_paths.len() {
+    for index in 0..read_paths.len() {
         profile.push_str(&format!(
             "    (subpath (param \"READ{index}\"))\n    (literal (param \"READ{index}\"))\n"
         ));
@@ -141,7 +214,7 @@ pub fn launcher(sandbox: &Sandbox, cwd: &Path, access: &Access) -> io::Result<(C
         .arg(parameter("WORKSPACE=", &sandbox.root))
         .arg("-D")
         .arg(parameter("SCRATCH=", scratch.path()));
-    for (index, path) in access.read_paths.iter().enumerate() {
+    for (index, path) in read_paths.iter().enumerate() {
         cmd.arg("-D").arg(parameter(&format!("READ{index}="), path));
     }
     for (index, path) in ancestors.iter().enumerate() {
@@ -177,5 +250,13 @@ pub fn launcher(sandbox: &Sandbox, cwd: &Path, access: &Access) -> io::Result<(C
             Ok(())
         });
     }
-    Ok((cmd, scratch))
+    Ok((
+        cmd,
+        Scratch {
+            _dir: scratch,
+            home,
+            tmp,
+            cargo_home,
+        },
+    ))
 }

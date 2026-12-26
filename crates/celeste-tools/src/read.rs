@@ -55,7 +55,7 @@ impl Tool for Read {
             tells you how to continue: pass offset (1-based line) and limit (line count) to page \
             through a large file. A line longer than 500 bytes is cut with …; read that line alone \
             (limit=1) for up to 8192 bytes of it. Use this rather than cat, sed -n, head or tail. \
-            For a directory, or for finding files by name or content, use bash (ls, find, rg).";
+            For a directory, or for finding files by name or content, use bash (ls, find, grep/rg).";
         ToolSpec {
             name: "read".into(),
             description: description.into(),
@@ -183,12 +183,16 @@ fn render(
         notes.push(format!("lines {}-{last} of {} · end of file", start, total));
     }
     if cut > 0 {
-        notes.push(format!(
-            "{} cut at {} bytes; read one alone (limit=1) for up to {}",
-            plural(cut, "line"),
-            cap,
-            SINGLE_LINE_BYTES
-        ));
+        if limit == 1 {
+            notes.push(format!("{} cut at {} bytes", plural(cut, "line"), cap));
+        } else {
+            notes.push(format!(
+                "{} cut at {} bytes; read one alone (limit=1) for up to {}",
+                plural(cut, "line"),
+                cap,
+                SINGLE_LINE_BYTES
+            ));
+        }
     }
     if !notes.is_empty() {
         text.push_str(&format!("[{}]", notes.join(" · ")));
@@ -328,6 +332,20 @@ mod tests {
                 .await
                 .unwrap(),
             format!("2→{long}\n[lines 2-2 of 2 · end of file]")
+        );
+
+        let huge = "y".repeat(SINGLE_LINE_BYTES + 100);
+        fx.write("huge.txt", &format!("{huge}\n"));
+        let single = fx
+            .run(json!({"path": "huge.txt", "offset": 1, "limit": 1}))
+            .await
+            .unwrap();
+        assert_eq!(
+            single,
+            format!(
+                "1→{}…\n[1 line cut at {SINGLE_LINE_BYTES} bytes]",
+                "y".repeat(SINGLE_LINE_BYTES)
+            )
         );
     }
 

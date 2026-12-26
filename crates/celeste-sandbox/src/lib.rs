@@ -23,6 +23,8 @@ pub struct Sandbox {
     directory: Arc<File>,
     access: Access,
     read_only: bool,
+    #[cfg(target_os = "macos")]
+    cargo_home: Arc<std::sync::Mutex<Option<platform::CargoShim>>>,
 }
 
 /// Host resources made visible read-only inside the sandbox. Credentials and
@@ -69,6 +71,8 @@ impl Sandbox {
                 directory: Arc::new(directory),
                 access: Access::discover(),
                 read_only: false,
+                #[cfg(target_os = "macos")]
+                cargo_home: Arc::new(std::sync::Mutex::new(None)),
             })
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -83,7 +87,7 @@ impl Sandbox {
     }
 
     /// Make the workspace read-only inside the sandbox while keeping scratch
-    /// space (`HOME`, `TMPDIR`, `CARGO_HOME`) writable.
+    /// space (`HOME`, `TMPDIR`) writable.
     pub fn read_only(mut self) -> Self {
         self.read_only = true;
         self
@@ -106,6 +110,12 @@ impl Sandbox {
                     format!("sandbox path {}: {error}", path.display()),
                 )
             })?;
+            if is_forbidden_read_path(&canonical) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("sandbox path is too broad: {}", path.display()),
+                ));
+            }
             if canonical.is_dir() {
                 self.access.add_read(canonical.clone());
                 let bin = canonical.join("bin");
@@ -261,4 +271,35 @@ impl Access {
 fn canonical_dir(path: impl AsRef<Path>) -> Option<PathBuf> {
     let path = path.as_ref().canonicalize().ok()?;
     path.is_dir().then_some(path)
+}
+
+fn is_forbidden_read_path(canonical: &Path) -> bool {
+    if canonical.parent().is_none() {
+        return true;
+    }
+    const FORBIDDEN: &[&str] = &[
+        "/tmp",
+        "/private/tmp",
+        "/etc",
+        "/private/etc",
+        "/Users",
+        "/home",
+        "/var",
+        "/private/var",
+        "/dev",
+        "/proc",
+        "/sys",
+        "/root",
+    ];
+    if FORBIDDEN.iter().any(|root| canonical == Path::new(root)) {
+        return true;
+    }
+    if let Some(home) = env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .and_then(|value| PathBuf::from(value).canonicalize().ok())
+        && canonical == home
+    {
+        return true;
+    }
+    false
 }

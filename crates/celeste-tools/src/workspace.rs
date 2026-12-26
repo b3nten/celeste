@@ -195,22 +195,34 @@ mod unix {
 
     impl Workspace {
         pub fn new(path: impl AsRef<Path>) -> io::Result<Self> {
+            use std::os::unix::fs::OpenOptionsExt;
+
             let path = path.as_ref().canonicalize()?;
-            let system_root = File::open("/")?;
-            let mut root = system_root.try_clone()?;
-            for component in path.components() {
-                if component == Component::RootDir {
-                    continue;
-                }
-                let name = CString::new(component.as_os_str().as_bytes())?;
-                root = open_at(&root, &name, DIRECTORY)?;
+            let system = std::fs::metadata("/")?;
+            if path.parent().is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "workspace cannot be the filesystem root",
+                ));
             }
-            let system = system_root.metadata()?;
+            let root = File::options()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(&path)?;
             let meta = root.metadata()?;
             if (meta.dev(), meta.ino()) == (system.dev(), system.ino()) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "workspace cannot be the filesystem root",
+                ));
+            }
+            let current = std::fs::symlink_metadata(&path)?;
+            if path.canonicalize()? != path
+                || (current.dev(), current.ino()) != (meta.dev(), meta.ino())
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "workspace was replaced",
                 ));
             }
             Ok(Self {

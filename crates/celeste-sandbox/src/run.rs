@@ -66,9 +66,9 @@ impl Sandbox {
             .env("GIT_ATTR_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_PAGER", "cat")
-            .env("HOME", platform::temp(&scratch))
+            .env("HOME", platform::home(&scratch))
             .env("TMPDIR", platform::temp(&scratch))
-            .env("CARGO_HOME", platform::temp(&scratch).join(".cargo"));
+            .env("CARGO_HOME", platform::cargo_home(&scratch));
         for (key, value) in &self.access.env {
             launcher.env(key, value);
         }

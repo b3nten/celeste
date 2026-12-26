@@ -26,10 +26,11 @@ async fn confines_paths_environment_and_input() {
             r#"
         set -e
         [[ $PATH == /usr/bin:/bin || $PATH == /usr/bin:/bin:* ]]
-        [[ $HOME == "$TMPDIR" && $CARGO_HOME == "$HOME/.cargo" && -z ${USER+x} ]]
+        [[ $HOME != "$TMPDIR" && -d "$HOME" && -d "$TMPDIR" && -n "$CARGO_HOME" && -z ${USER+x} ]]
         if read -r line; then exit 4; fi
         echo ok > created
         echo private > "$TMPDIR/owned"
+        echo home > "$HOME/owned"
         if cat ../outside/secret 2>/dev/null; then exit 5; fi
         if (echo bad > ../outside/write) 2>/dev/null; then exit 6; fi
         printf '%s' "$TMPDIR"
@@ -61,10 +62,9 @@ async fn read_only_workspace_stays_unchanged_while_scratch_is_writable() {
             r#"
         set -e
         cat existing
-        mkdir -p "$TMPDIR/sub" "$CARGO_HOME"
+        mkdir -p "$TMPDIR/sub"
         echo scratch > "$TMPDIR/owned"
         echo home > "$HOME/home"
-        echo cargo > "$CARGO_HOME/cache"
         if (echo bad > existing) 2>/dev/null; then exit 10; fi
         if (echo bad > created) 2>/dev/null; then exit 11; fi
         if (echo bad > ../created) 2>/dev/null; then exit 12; fi
@@ -73,6 +73,7 @@ async fn read_only_workspace_stays_unchanged_while_scratch_is_writable() {
         if (mv existing moved) 2>/dev/null; then exit 15; fi
         if (ln existing link) 2>/dev/null; then exit 16; fi
         if (chmod 000 existing) 2>/dev/null; then exit 17; fi
+        if (ln existing "$TMPDIR/hardlink") 2>/dev/null; then exit 18; fi
         printf 'scratch'
         "#,
             "sub",
@@ -147,6 +148,18 @@ async fn configured_read_paths_are_visible_on_path_and_stay_read_only() {
             .with_read_paths(&[extra.join("missing")])
             .is_err()
     );
+    for broad in ["/", "/tmp", "/etc"] {
+        assert!(
+            fixture().1.with_read_paths(&[broad.into()]).is_err(),
+            "{broad} should be rejected"
+        );
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        assert!(
+            fixture().1.with_read_paths(&[home.into()]).is_err(),
+            "$HOME should be rejected"
+        );
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -292,4 +305,51 @@ async fn dropping_future_and_normal_exit_stop_background_children() {
     tokio::time::sleep(Duration::from_millis(650)).await;
     assert!(!root.join("orphan").exists());
     assert!(!root.join("leaked").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn macos_cargo_home_is_stable_and_read_only_and_supports_signals_and_dev_fd() {
+    let (_tmp, sandbox) = fixture();
+    let first = sandbox
+        .run(
+            r#"
+        set -e
+        out=$(cat <(printf 'from-fd'))
+        [[ $out == from-fd ]]
+        sleep 10 &
+        pid=$!
+        kill "$pid"
+        wait "$pid" 2>/dev/null || true
+        printf '%s' "$CARGO_HOME"
+        "#,
+            ".",
+            LIMIT,
+            1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.exit_code, Some(0), "{}", first.text);
+
+    let second = sandbox
+        .run(
+            r#"
+        set -e
+        if [[ -e "$CARGO_HOME/registry" || -e "$CARGO_HOME/git" ]]; then
+            if (echo bad > "$CARGO_HOME/poison") 2>/dev/null; then exit 9; fi
+        fi
+        printf '%s' "$CARGO_HOME"
+        "#,
+            ".",
+            LIMIT,
+            1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.exit_code, Some(0), "{}", second.text);
+    if std::path::Path::new(&first.text).join("registry").exists()
+        || std::path::Path::new(&first.text).join("git").exists()
+    {
+        assert_eq!(first.text, second.text);
+    }
 }

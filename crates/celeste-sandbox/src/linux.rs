@@ -20,8 +20,29 @@ pub fn discover(access: &mut Access) {
     let _ = access.allow_bin("/usr/local/bin");
 }
 
+pub fn home(_: &File) -> &Path {
+    Path::new("/tmp/home")
+}
+
 pub fn temp(_: &File) -> &Path {
-    Path::new("/tmp")
+    Path::new("/tmp/tmp")
+}
+
+pub fn cargo_home(_: &File) -> &Path {
+    Path::new("/tmp/.cargo")
+}
+
+fn find_bwrap() -> &'static str {
+    const CANDIDATES: &[&str] = &[
+        "/usr/bin/bwrap",
+        "/run/current-system/sw/bin/bwrap",
+        "/usr/local/bin/bwrap",
+    ];
+    CANDIDATES
+        .iter()
+        .copied()
+        .find(|path| Path::new(path).is_file())
+        .unwrap_or("/usr/bin/bwrap")
 }
 
 fn network_filter() -> io::Result<File> {
@@ -60,6 +81,8 @@ fn already_bound(path: &Path) -> bool {
         "/lib64",
         "/etc/ld.so.cache",
         "/etc/alternatives",
+        "/etc/localtime",
+        "/etc/ssl/certs",
     ]
     .iter()
     .any(|base| path.starts_with(base))
@@ -73,7 +96,7 @@ pub fn launcher(sandbox: &Sandbox, cwd: &Path, access: &Access) -> io::Result<(C
         return Err(io::Error::other("missing standard descriptors"));
     }
     let relative = cwd.strip_prefix(&sandbox.root).map_err(io::Error::other)?;
-    let mut cmd = Command::new("/usr/bin/bwrap");
+    let mut cmd = Command::new(find_bwrap());
     cmd.current_dir("/").stdin(Stdio::null()).args([
         "--unshare-user",
         "--disable-userns",
@@ -104,6 +127,12 @@ pub fn launcher(sandbox: &Sandbox, cwd: &Path, access: &Access) -> io::Result<(C
         "--ro-bind-try",
         "/etc/alternatives",
         "/etc/alternatives",
+        "--ro-bind-try",
+        "/etc/localtime",
+        "/etc/localtime",
+        "--ro-bind-try",
+        "/etc/ssl/certs",
+        "/etc/ssl/certs",
         "--dev",
         "/dev",
         "--proc",
@@ -112,6 +141,14 @@ pub fn launcher(sandbox: &Sandbox, cwd: &Path, access: &Access) -> io::Result<(C
         "0700",
         "--tmpfs",
         "/tmp",
+        "--perms",
+        "0700",
+        "--dir",
+        "/tmp/home",
+        "--perms",
+        "0700",
+        "--dir",
+        "/tmp/tmp",
     ]);
     for path in &access.read_paths {
         if path.starts_with(&sandbox.root) || already_bound(path) {
