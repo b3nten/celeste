@@ -12,6 +12,9 @@ members = [
     "crates/celeste-client",
     "crates/celeste-protocol",
     "crates/celeste-server",
+    "crates/celeste-audio",
+    "crates/celeste-avatar",
+    "crates/celeste-voice",
 ]
 
 [workspace.package]
@@ -25,6 +28,7 @@ celeste-core = { path = "crates/celeste-core" }
 celeste-media = { path = "crates/celeste-media" }
 celeste-tools = { path = "crates/celeste-tools" }
 celeste-sandbox = { path = "crates/celeste-sandbox" }
+celeste-audio = { path = "crates/celeste-audio" }
 celeste-client = { path = "crates/celeste-client" }
 celeste-protocol = { path = "crates/celeste-protocol" }
 celeste-agent = { path = "crates/celeste-agent" }
@@ -47,6 +51,9 @@ name = "celeste"
 version.workspace = true
 edition.workspace = true
 default-run = "celeste"
+
+[features]
+voice = ["celeste-server/voice"]
 
 [dependencies]
 celeste-chat.workspace = true

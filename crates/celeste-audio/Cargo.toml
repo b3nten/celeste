@@ -1,0 +1,25 @@
+[package]
+name = "celeste-audio"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Keep native device dependencies out of default workspace builds.
+devices = [
+    "dep:anyhow", "dep:cpal", "dep:rtrb", "dep:coreaudio-rs",
+    "dep:objc2-audio-toolbox", "dep:objc2-core-audio-types",
+    "dep:objc2-av-foundation", "dep:objc2", "dep:block2",
+]
+
+[dependencies]
+anyhow = { version = "1", optional = true }
+cpal = { version = "0.17.3", optional = true }
+rtrb = { version = "0.4.1", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+coreaudio-rs = { version = "0.14.2", optional = true }
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["AUComponent", "AudioComponent", "AudioUnitProperties", "objc2-core-audio-types"], optional = true }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["CoreAudioBaseTypes"], optional = true }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"], optional = true }
+objc2 = { version = "0.6", optional = true }
+block2 = { version = "0.6", optional = true }

@@ -3,7 +3,11 @@ name = "celeste-server"
 version.workspace = true
 edition.workspace = true
 
+[features]
+voice = ["dep:celeste-voice"]
+
 [dependencies]
+celeste-voice = { path = "../celeste-voice", optional = true, features = ["smart-turn"] }
 celeste-providers.workspace = true
 async-stream = "0.3"
 async-trait.workspace = true

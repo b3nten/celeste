@@ -21,6 +21,7 @@ pub struct Server {
     pub(crate) workspaces: Option<crate::workspace::Workspaces>,
     pub(crate) registry: Arc<Registry>,
     pub(crate) resolve: Arc<Resolver>,
+    pub(crate) custom_resolver: bool,
     pub(crate) executor: Arc<dyn Fn(ThreadId) -> Arc<dyn ToolExecutor> + Send + Sync>,
 }
 
@@ -47,6 +48,7 @@ impl Server {
             config,
             workspaces: None,
             registry,
+            custom_resolver: false,
             resolve: Arc::new(move |provider, model| models.resolve(provider, model)),
             executor: Arc::new(|_| Arc::new(Toolbox::new())),
         })
@@ -89,6 +91,7 @@ impl Server {
         resolve: impl Fn(&str, &str) -> celeste_core::Result<Arc<dyn Model>> + Send + Sync + 'static,
     ) -> Self {
         self.resolve = Arc::new(resolve);
+        self.custom_resolver = true;
         self
     }
 

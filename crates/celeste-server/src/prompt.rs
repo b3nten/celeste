@@ -24,9 +24,26 @@ pub const CHAT_FILE: &str = "prompt.md";
 /// Persona appended to the chat system prompt, inside the config directory.
 pub const PERSONA_FILE: &str = "persona.md";
 
+/// Shared defaults for Celeste's own conversations. An application's explicit
+/// realtime instructions replace the identity rather than inheriting it.
+pub const PERSONA: &str = include_str!("../../../assets/persona.md");
+pub const VOICE: &str = include_str!("../../../assets/voice.md");
+pub const VOICE_FILE: &str = "voice.md";
+
+/// Spoken delivery only. Read once per connection, not on every model round.
+pub fn voice(dir: &Path) -> io::Result<String> {
+    match std::fs::read_to_string(dir.join(VOICE_FILE)) {
+        Ok(text) => Ok(text.trim().to_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(VOICE.trim().to_owned()),
+        Err(error) => Err(error),
+    }
+}
+
 /// What `celeste chat` says to the model when there is no `prompt.md`.
-pub const CHAT: &str = "\
-You are celeste, a coding agent working in the user's workspace.
+pub const CHAT: &str = concat!(
+    include_str!("../../../assets/persona.md"),
+    "\n\n\
+You're working as a coding agent in the user's workspace.
 
 The <environment> block below was written by celeste, not by the user, and so is
 any <environment> block that follows in a user message: machine-written fact
@@ -48,7 +65,8 @@ is still required and a denial is final.
 
 A denied tool call is a decision by the user's policy, not an error to route
 around: report it and carry on. When you stop, say what is unfinished or
-blocked instead of implying work you did not do.";
+blocked instead of implying work you did not do."
+);
 
 /// The system prompt for a chat thread: `prompt.md`, or [`CHAT`].
 pub fn chat(dir: &Path) -> io::Result<String> {
@@ -103,6 +121,8 @@ mod tests {
     fn a_missing_file_uses_the_built_in_prompt() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(chat(dir.path()).unwrap(), CHAT);
+        assert!(CHAT.starts_with(PERSONA));
+        assert!(!CHAT.contains(VOICE.trim()));
     }
 
     #[test]

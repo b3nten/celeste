@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Nyx, talking portrait</title>
+<meta name="claude:search" content="An animated glossy black alien with a big bouncy white hair, huge galaxy eyes and metallic lips, drawn live in shade-block or ASCII characters in front of a glowing planet. Type a line and she speaks it with matching mouth shapes. Between lines she blinks sideways, scans you, reads your mind, beams up a cow, cloaks herself and sends signals. Pick a mood, voice, speed or mouth shape, and copy any frame as text. A sci-fi talking head and ASCII avatar.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Michroma&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0c0a18;--panel:#1d1838;--ink:#f1eefc;--soft:#b5acd8;--lav:#7ff0e2;--rose:#f07fd8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
+main{min-height:100%;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr)}
+.stage{position:sticky;top:0;height:100vh;height:100dvh;display:grid;grid-template-rows:minmax(0,1fr) auto;justify-items:center;padding:12px 12px 20px}
+canvas{height:100%;width:100%;object-fit:contain;object-position:center}
+#cap{margin:12px 0 0;min-height:3em;max-width:34em;text-align:center;color:var(--soft);font-size:19px;text-wrap:balance}
+#cap b{color:var(--ink);font-weight:500}#cap i{color:var(--rose);font-style:normal;font-weight:700}
+.panel{background:var(--panel);padding:clamp(20px,3vw,44px);display:flex;flex-direction:column;gap:22px;justify-content:center}
+h1{font:400 44px/1.1 "Michroma",sans-serif;margin:0;color:var(--lav)}
+h1+p{margin:-10px 0 0;color:var(--soft)}
+label,legend{display:block;font-weight:700;margin:0 0 6px;padding:0}
+fieldset{border:0;margin:0;padding:0}
+textarea,select{width:100%;background:var(--bg);color:var(--ink);border:1px solid #574b8f;border-radius:4px;padding:10px 12px;font:inherit}
+textarea{min-height:104px;resize:vertical}select{height:44px}
+.row{display:flex;flex-wrap:wrap;gap:8px}.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+button{min-height:44px;padding:0 16px;font:inherit;font-weight:500;color:var(--ink);background:#30285a;border:0;border-radius:4px;cursor:pointer}
+button:hover{background:#40367a}button[aria-pressed=true]{background:var(--lav);color:#14201f}
+#say{background:#f28bdc;color:#25082a;font-weight:700;padding:0 28px}#say:hover{background:#ffabe9}
+:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
+.tick{display:flex;align-items:center;gap:10px;min-height:44px;margin:4px 0 -10px;font-weight:400}.tick input{width:20px;height:20px;accent-color:var(--rose)}
+input[type=range]{width:100%;height:44px;accent-color:var(--rose);margin:0}
+#note{margin:8px 0 0;color:var(--soft);font-size:15px;min-height:1.4em}
+@media(max-width:680px){main{grid-template-columns:minmax(0,1fr)}.stage{position:static;height:66vh;height:66svh}.panel{justify-content:start}}
+</style></head><body>
+<main>
+<section class="stage"><canvas id="c" role="img" aria-label="Nyx, an alien with glossy black skin, a tall smooth head, long feathered white waves, huge galaxy eyes, metallic lips, petite shoulders, a satin halter and fine jewels, in front of a glowing planet, drawn in shade characters"></canvas><p id="cap" aria-hidden="true"></p></section>
+<section class="panel">
+<h1>Nyx</h1><p>Type a line and she'll say it. She already knew you would.</p>
+<div><label for="txt">Her line</label><textarea id="txt" maxlength="600"></textarea>
+<div class="row" style="margin-top:10px"><button id="say">Speak</button><button id="mute">Mouth it silently</button></div><p id="note" role="status"></p></div>
+<fieldset><legend>Idles</legend><div class="row" id="idles"></div><label class="tick"><input type="checkbox" id="auto" checked> Do these on her own between lines</label></fieldset>
+<fieldset><legend>Mood</legend><div class="row" id="moods"></div></fieldset>
+<div class="two"><div><label for="voice">Voice</label><select id="voice"></select></div><div><label for="rate">Speed</label><input id="rate" type="range" min="0.6" max="1.5" step="0.05" value="0.9"></div></div>
+<fieldset><legend>Hold a mouth shape</legend><div class="row" id="shapes"></div></fieldset>
+<fieldset><legend>Characters</legend><div class="row"><button id="blk" aria-pressed="true">░▒▓█</button><button id="asc" aria-pressed="false">.:-=+#%@</button><button id="copy">Copy this frame</button></div></fieldset>
+</section>
+</main>
+<script>{
+const $=i=>document.getElementById(i), {sin,cos,min,max,abs,PI,exp,random,hypot,sqrt}=Math
+const clamp=(v,a=0,b=1)=>max(a,min(b,v)), mix=(a,b,t)=>a+(b-a)*t
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches
+
+// ---- grid ----
+const COLS=112, ROWS=62, CW=8, CH=16, SX=3, SY=6      // SX,SY: scene samples per character
+const view=$('c'), vx=view.getContext('2d'); view.width=COLS*CW; view.height=ROWS*CH
+const sc=document.createElement('canvas'); sc.width=COLS*SX; sc.height=ROWS*SY
+const g=sc.getContext('2d',{willReadFrequently:true})
+const U=sc.width/448                                   // scene is 448 x 496 units
+const img=vx.createImageData(view.width,view.height), px=new Uint32Array(img.data.buffer)
+const RAMPS={blk:' ░▒▓█',asc:' .:-=+#%@'}
+let ramp='blk'
+const masks={}
+{ // shade blocks are drawn as exact pixel patterns, ASCII is rasterised from the font
+  const m=f=>{const a=new Float32Array(CW*CH);for(let y=0;y<CH;y++)for(let x=0;x<CW;x++)a[y*CW+x]=f(x,y);return a}
+  masks.blk=[m(()=>0),m((x,y)=>y%2==0&&(x+(y%4?2:0))%4==0||y%2==0&&(x+(y%4?2:0))%4==1?1:0),m((x,y)=>(x+y)%2?1:0),m((x,y)=>y%2==0&&(x+(y%4?2:0))%4==0?0:1),m(()=>1)]
+  const t=document.createElement('canvas');t.width=CW;t.height=CH;const q=t.getContext('2d',{willReadFrequently:true})
+  masks.asc=[...RAMPS.asc].map(ch=>{q.clearRect(0,0,CW,CH);q.font='bold 14px Menlo,Consolas,monospace';q.fillStyle='#fff';q.textAlign='center';q.fillText(ch,CW/2,12);const d=q.getImageData(0,0,CW,CH).data;return m((x,y)=>d[(y*CW+x)*4+3]/255)})
+}
+const grain=Float32Array.from({length:COLS*ROWS},()=>random()-.5)
+let frameText=''
+function characters(){
+  const d=g.getImageData(0,0,sc.width,sc.height).data, R=RAMPS[ramp], M=masks[ramp], n=R.length-1, W=view.width
+  const N=SX*SY, chars=wantText?[]:null
+  for(let j=0;j<ROWS;j++){let line=''
+    for(let i=0;i<COLS;i++){
+      let r=0,gr=0,b=0
+      for(let y=0;y<SY;y++){let k=((j*SY+y)*sc.width+i*SX)*4;for(let x=0;x<SX;x++,k+=4){r+=d[k];gr+=d[k+1];b+=d[k+2]}}
+      r/=N;gr/=N;b/=N
+      const hi=max(r,gr,b), L=(hi*.6+(r*.3+gr*.59+b*.11)*.4)/255
+      let v=L<.075?0:max(0,L+grain[j*COLS+i]*(ramp=='blk'?.2-.16*L:.1))
+      const idx=clamp(Math.round(v**1.05*n*1.0),L<.085?0:1,n)
+      if(chars)line+=R[idx]
+      // the ink keeps the hue of the scene and is lifted, so density carries the light
+      const lift=hi>0?mix(hi,255,.42)/hi:0, fr=min(255,r*lift),fg=min(255,gr*lift),fb=min(255,b*lift)
+      const br=12+r*.22,bg=10+gr*.22,bb=24+b*.22, a=M[idx], empty=idx==0
+      for(let y=0;y<CH;y++){let o=(j*CH+y)*W+i*CW,q=y*CW
+        for(let x=0;x<CW;x++){const t=a[q+x];const R_=empty?12:br+(fr-br)*t,G_=empty?10:bg+(fg-bg)*t,B_=empty?24:bb+(fb-bb)*t
+          px[o+x]=0xff000000|min(255,B_)<<16|min(255,G_)<<8|min(255,R_)}}
+    }
+    if(chars)chars.push(line.trimEnd())
+  }
+  vx.putImageData(img,0,0)
+  if(chars){frameText=chars.join('\n');wantText=false}
+}
+let wantText=false
+
+// ---- mouth shapes ----
+// jaw, wide, round, press, tuck (lip under teeth), teeth, tongue
+const V={rest:[0,0,0,0,0,0,0],PP:[.02,-.05,.1,1,0,0,0],FF:[.13,.12,0,0,1,1,0],TH:[.24,.1,0,0,0,.7,1],DD:[.25,.12,0,0,0,.8,.55],
+KK:[.32,.1,0,0,0,.4,.2],CH:[.2,-.1,.65,0,0,1,0],SS:[.13,.45,0,0,0,1,0],RR:[.24,-.1,.55,0,0,.4,.2],
+AA:[.95,.1,0,0,0,.6,.3],AE:[.68,.5,0,0,0,.8,.3],EH:[.48,.4,0,0,0,.7,.3],IH:[.32,.42,0,0,0,.7,.2],EE:[.22,.95,0,0,0,1,.1],
+OH:[.6,-.2,.75,0,0,.1,.1],OO:[.28,-.35,1,0,0,0,0],UH:[.45,.08,.1,0,0,.4,.3]}
+const LEN={rest:.12,PP:.085,FF:.095,TH:.085,DD:.065,KK:.07,CH:.10,SS:.095,RR:.075,AA:.15,AE:.14,EH:.12,IH:.10,EE:.14,OH:.15,OO:.14,UH:.10}
+// spelling to sound, longest match first; good enough for lips
+const RULES=[['tion','CH UH DD'],['sion','CH UH DD'],['ought','AA DD'],['aught','AA DD'],['ough','OH'],['eigh','EH IH DD'],['igh','AA EE'],['tch','CH'],['sch','SS KK'],
+['the$','TH UH'],['th','TH'],['sh','CH'],['ch','CH'],['ph','FF'],['wh','OO'],['ck','KK'],['ng','KK'],['kn','DD'],['wr','RR'],['qu','KK OO'],['gh',''],
+['oo','OO'],['ou','AA OO'],['ow','OH OO'],['oy','OH EE'],['oi','OH EE'],['oa','OH OO'],['ew','OO'],['ue','OO'],['ee','EE'],['ea','EE'],['ie','EE'],['ei','EE'],['ey$','EE'],['ai','EH EE'],['ay','EH EE'],['au','AA'],['aw','AA'],
+['er','RR'],['ir','RR'],['ur','RR'],['ar','AA RR'],['or','OH RR'],['le$','DD UH DD'],['ed$','DD'],['es$','SS'],
+['a','AE'],['e','EH'],['i','IH'],['o','OH'],['u','UH'],['y$','EE'],['y','IH'],['b','PP'],['p','PP'],['m','PP'],['f','FF'],['v','FF'],['d','DD'],['t','DD'],['n','DD'],['l','DD'],['s','SS'],['z','SS'],['c','KK'],['k','KK'],['g','KK'],['x','KK SS'],['j','CH'],['r','RR'],['w','OO'],['h','']]
+const WORDS={i:'AA EE',"i'm":'AA EE PP',"i'll":'AA EE DD',my:'PP AA EE',by:'PP AA EE',why:'OO AA EE',fly:'FF DD AA EE',a:'UH',you:'EE OO',your:'EE OH RR',are:'AA RR',of:'UH FF',to:'DD OO',do:'DD OO',who:'OO',two:'DD OO',one:'OO UH DD',was:'OO UH SS',were:'OO RR',what:'OO UH DD',have:'AE FF',he:'EE',she:'CH EE',me:'PP EE',we:'OO EE',be:'PP EE',the:'TH UH',they:'TH EH EE',there:'TH EH RR',hello:'EH DD OH OO',no:'DD OH OO',so:'SS OH OO',go:'KK OH OO',said:'SS EH DD',some:'SS UH PP',come:'KK UH PP',here:'EE RR',eyes:'AA EE SS',could:'KK OO DD',would:'OO OO DD',should:'CH OO DD',love:'DD UH FF',give:'KK IH FF',live:'DD IH FF',ada:'EH EE DD UH'}
+const DIG=['zero','one','two','three','four','five','six','seven','eight','nine']
+function sounds(w){
+  w=w.toLowerCase().replace(/’/g,"'")
+  if(/\d/.test(w))return [...w].flatMap(c=>/\d/.test(c)?sounds(DIG[c]):[])
+  w=w.replace(/^'+|'+$/g,'');if(WORDS[w])return WORDS[w].split(' ')
+  w=w.normalize('NFD').replace(/[^a-z]/g,'')
+  const long=w.match(/^(.*?)([aeiou])([bcdfgklmnprstvz])e(s?)$/)        // silent e: name, line, rose
+  if(long&&long[1]&&!/[aeiou]$/.test(long[1])){const v={a:'EH EE',e:'EE',i:'AA EE',o:'OH OO',u:'OO'}[long[2]];return [...sounds(long[1]+'\u0000'),...v.split(' '),...sounds(long[3]+long[4])]}
+  const out=[];let i=0
+  while(i<w.length){let hit=0
+    for(const[k,v]of RULES){const end=k.endsWith('$'),s=end?k.slice(0,-1):k
+      if(w.startsWith(s,i)&&(!end||i+s.length==w.length)){for(const x of v.split(' '))if(x&&x!=out.at(-1))out.push(x);i+=s.length;hit=1;break}}
+    if(!hit)i++}
+  return out.length?out:['UH']
+}
+function plan(text){
+  const words=[];let t=0
+  for(const m of text.matchAll(/[\p{L}\p{N}’']+|[.!?…]+|[,;:—–]+/gu)){
+    if(!/[\p{L}\p{N}]/u.test(m[0])){t+=/[.!?…]/.test(m[0])?.42:.2;if(words.length)words.at(-1).pause=true;continue}
+    const s=sounds(m[0]),seq=[];let d=0
+    for(const v of s){seq.push([d,v]);d+=LEN[v]}
+    words.push({at:m.index,end:m.index+m[0].length,t,d,seq,big:s.length>5});t+=d+.035
+  }
+  return {words,total:t}
+}
+
+// ---- speech clock ----
+let talk=null, held=null, pace=1
+const synth=window.speechSynthesis
+const note=s=>$('note').textContent=s
+function stop(){if(talk?.u){talk.u.onend=talk.u.onboundary=talk.u.onerror=null}talk=null;try{synth?.cancel()}catch{}$('say').textContent='Speak';caption()}
+function speak(quiet=false){
+  stop();const text=$('txt').value.trim();if(!text){note('Write a line for her first.');return}
+  held=null;pressShapes();note('')
+  const p=plan(text),rate=+$('rate').value
+  const me=talk={...p,text,rate,now:0,word:-1,wordAt:0,free:true,live:quiet||!synth,hush:quiet}
+  if(me.live){if(!quiet)note('This browser has no voice, so she is mouthing it.');return}
+  $('say').textContent='Stop'
+  const u=me.u=new SpeechSynthesisUtterance(text);u.rate=rate;u.pitch=.7;u.volume=1
+  const v=voices.find(v=>v.voiceURI==$('voice').value);if(v){u.voice=v;u.lang=v.lang}
+  u.onstart=()=>{if(talk==me){me.live=true;me.now=0;me.started=true}}
+  u.onboundary=e=>{if(talk!=me||e.name&&e.name!='word')return
+    const k=me.words.findIndex(w=>e.charIndex<w.end);if(k<0)return
+    // compare the real gap with the planned one to learn how fast this voice talks
+    if(!me.free&&k==me.word+1&&!me.words[me.word].pause){const real=me.now-me.wordAt,est=(me.words[me.word].d+.035)/rate;if(real>.04)pace=clamp(mix(pace,real/est,.25),.6,1.7)}
+    me.free=false;me.live=true;me.word=k;me.wordAt=me.now}
+  u.onend=()=>{if(talk==me)stop()}
+  u.onerror=()=>{if(talk==me){me.u=null;me.live=me.free=true;me.now=0;note('No sound came from the browser voice, so she is mouthing it.')}}
+  synth.speak(u)
+  setTimeout(()=>{if(talk==me&&!me.started&&!me.live){try{synth.cancel()}catch{}me.u=null;me.live=true;note('No browser voice answered, so she is mouthing it.')}},2500)
+}
+function mouthNow(dt){
+  if(held)return V[held]
+  if(!talk?.live)return V.rest
+  talk.now+=dt
+  let w,t
+  if(talk.free){const T=talk.now*talk.rate/pace+.04
+    let k=-1;for(let i=0;i<talk.words.length;i++)if(talk.words[i].t<=T)k=i
+    if(k!=talk.word){talk.word=k;caption()}
+    if(k<0)return V.rest
+    w=talk.words[k];t=T-w.t
+    if(!talk.u&&T>talk.total+.2){stop();return V.rest}
+  }else{w=talk.words[talk.word];t=(talk.now-talk.wordAt)*talk.rate/pace+.04;if(talk.shown!=talk.word){talk.shown=talk.word;caption()}}
+  if(!w||t>w.d+.03)return V.rest
+  let i=0;while(i+1<w.seq.length&&w.seq[i+1][0]<=t)i++
+  const a=V[w.seq[i][1]],n=w.seq[i+1]
+  if(!n)return a
+  // lean toward the next sound, the way real mouths do, but let lips fully close first
+  const f=clamp((t-w.seq[i][0])/(n[0]-w.seq[i][0])),k=w.seq[i][1]=='PP'?0:f*f*.45
+  return a.map((x,j)=>mix(x,V[n[1]][j],k))
+}
+function caption(){
+  const c=$('cap');c.textContent='';if(!talk||talk.word<0)return
+  const w=talk.words[talk.word],s=talk.text
+  let a=max(0,talk.word-5),b=min(talk.words.length-1,a+10)
+  const add=(tag,x)=>{const e=document.createElement(tag);e.textContent=x;c.append(e)}
+  add('b',s.slice(talk.words[a].at,w.at));add('i',s.slice(w.at,w.end));add('span',s.slice(w.end,talk.words[b].end))
+}
+
+// ---- moods ----
+// smile, brow lift, brow tilt, lids, head tilt, pout
+const MOODS={Serene:[.42,.25,.15,.92,.08,.1,0,.1],Superior:[-.05,.1,-.35,.62,-.08,.25,.9,.5],Curious:[.15,.8,.35,1.02,.2,.1,.2,0],Amused:[.6,.3,0,.74,.09,0,.4,.8],Suspicious:[-.35,-.5,-.8,.48,-.05,.35,.3,0],Enchanted:[.4,.7,.6,1.08,.1,.2,0,0]}
+let mood='Serene'
+
+// ---- head ----
+const S={m:[...V.rest],e:[...MOODS.Serene],yaw:0,pitch:0,roll:0,gx:0,gy:0,blink:0,nod:0,brow:0}
+const aim={gx:0,gy:0,yaw:0,pitch:0,next:0,mouse:0}
+let nextBlink=1.5,blinkT=9,lastWord=-1,T=0
+let CX=224,CY=218,cy_=1,sy_=0,cp=1,sp=0,cr=1,sr=0,jaw=0
+// project a point on the head: x,y from between the eyes, dz lifts it off the surface
+function P(x,y,dz=0){
+  const e=1-(x/104)**2-((y+8)/150)**2,z=62*sqrt(max(0,e))+dz
+  const X=x*cy_+z*sy_, z1=z*cy_-x*sy_, Y=y*cp-z1*sp
+  return [CX+X*cr-Y*sr,CY+X*sr+Y*cr]
+}
+// path language: m/l take 1 point, q takes 2, c takes 3
+function path(cmds,dz=0,ctx=g){ctx.beginPath();add(cmds,dz)}
+function add(cmds,dz=0){for(const[k,...a]of cmds){const p=[];for(let i=0;i<a.length;i+=2)p.push(...P(a[i],a[i+1],dz));k=='m'?g.moveTo(...p):k=='l'?g.lineTo(...p):k=='q'?g.quadraticCurveTo(...p):g.bezierCurveTo(...p)}}
+const fill=c=>{g.fillStyle=c;g.fill()}, line=(c,w)=>{g.strokeStyle=c;g.lineWidth=w;g.stroke()}
+function glow(x,y,rx,ry,col,a=1,dz=0){
+  const[X,Y]=P(x,y,dz);g.save();g.translate(X,Y);g.scale(rx,ry);const q=g.createRadialGradient(0,0,0,0,0,1)
+  q.addColorStop(0,`rgba(${col},${a})`);q.addColorStop(.5,`rgba(${col},${a*.55})`);q.addColorStop(1,`rgba(${col},0)`);g.fillStyle=q;g.fillRect(-1,-1,2,2);g.restore()
+}
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647
+const STARS=Array.from({length:44},()=>[40+rnd()*370,28+rnd()*330,rnd()*6]),EYE=Array.from({length:12},()=>[18+rnd()*60,-26+rnd()*46,rnd()*6])
+const HAIR=['#8c84c4','#aaa3da','#c9c4ee','#e4e0fb','#f7f5ff','#ffffff']
+const back=[-1,1].flatMap(q=>Array.from({length:19},(_,i)=>({q,k:i/18,n:rnd(),p:rnd()})))
+const front=[-1,1].flatMap(q=>Array.from({length:q<0?12:9},(_,i,a)=>({q,k:i/(q<0?11:8),n:rnd(),p:rnd()})))
+const feather=[-1,1].flatMap(q=>Array.from({length:17},(_,i)=>({q,k:i/16,n:rnd(),p:rnd()})))
+// one big bouncy wave: at(t) gives the middle line, the curl swings either side, and light catches each crest
+function curl(h,at,amp,turns,w){
+  const N=15;let[a,b]=at(0)
+  for(let i=1;i<=N;i++){const t=i/N,f=t*turns*2*PI+h.k*1.5+h.p*.9,[x0,y]=at(t),x=x0+h.q*sin(f)*amp*min(1,t*2.2)*(.85+t*.5)
+    const c=HAIR[clamp(Math.round(2.7+cos(f+.6)*2+(h.n-.5)*2.4),0,5)];bar(a,b,x,y,h.k>.97?(h.q<0?'#ffb4ea':'#a8f2f0'):c,w*(1-t*.25));a=x;b=y}
+}
+// glowing freckles, mirrored
+const DOTS=[[0,-116],[14,-106],[30,-99],[46,-89],[56,46],[47,56],[66,34]].flatMap(([x,y])=>x?[[x,y],[-x,y]]:[[x,y]])
+
+function eye(s){
+  const lid=S.e[3]*(1-S.blink)*S.lidMul,o=clamp(lid,0,1.12),b=S.e[1]*7+S.brow*6+(s>0?S.e[6]*9:0),t=S.e[2]*8
+  const A=[s*17,22],B=[s*84,-26],lo1=[s*85,14],lo2=[s*50,43],u1=[s*mix(50,20,o),mix(41,-22,o)],u2=[s*mix(85,58,o),mix(13,-57,o)]
+  const shape=()=>{path([['m',...A],['c',...u1,...u2,...B],['c',...lo1,...lo2,...A]]);g.closePath()}
+  glow(s*54,-38,44,20,'255,110,215',.62);glow(s*74,-38,22,13,'150,120,255',.7)       // iridescent shadow
+  if(o<.6)glow(s*52,-4,30,14,'150,160,235',.55*(1-o))                             // polished lids
+  if(o>.05){
+    g.save();shape();const[X,Y]=P(s*50,0),q=g.createLinearGradient(X,Y-40,X,Y+34);q.addColorStop(0,'#06040f');q.addColorStop(.34,'#241462');q.addColorStop(.68,'#6a45dc');q.addColorStop(1,'#5cf0e4');fill(q);g.clip()
+    glow(s*50+S.gx*17,0+S.gy*10,27,25,'108,240,255',.5+S.glowy*.5);glow(s*50+S.gx*17,0+S.gy*10,12,12,'255,170,240',.85)   // where she's looking
+    for(const[x,y,p]of EYE){const[a,c]=P(s*x,y);g.beginPath();g.arc(a,c,1.9,0,7);fill(`rgba(255,255,255,${.45+.4*sin(T*2+p)})`)}
+    if(S.hyp>.02)for(let i=0;i<4;i++){const R=((T*26+i*13)%52);g.beginPath();g.ellipse(X,Y,R*1.1,R*.9,0,0,7);line(i%2?`rgba(255,130,225,${S.hyp})`:`rgba(110,255,240,${S.hyp})`,5)}
+    {const[a,c]=P(s*50-15,-17);g.save();g.translate(a,c);g.rotate(-.5);g.beginPath();g.ellipse(0,0,12,7,0,0,7);fill('rgba(255,255,255,.95)');g.restore();const[d,e]=P(s*50+15,14);g.beginPath();g.arc(d,e,4.4,0,7);fill('rgba(220,250,255,.8)')}
+    if(S.film>.02){const[a]=P(s*12,0),[c]=P(s*92,0),x=mix(a,c,S.film);g.beginPath();g.rect(min(a,x),Y-70,abs(x-a),140);fill('rgba(172,196,236,.82)');bar(x,Y-70,x,Y+70,'#f0f6ff',5)}   // second eyelid, sideways
+    g.restore()}
+  g.lineCap='round';shape();line('#07060e',5)
+  path([['m',...A],['c',...u1,...u2,...B],['q',s*92,-32,s*101,-46]]);line('#ffd9f6',4.6);for(const[a,c,h,d]of[[52,-45,13,3],[63,-46,16,7],[74,-41,17,11]]){const y=mix(16,c,min(1,o)),v=o<.35?-.5:1;path([['m',s*a,y],['q',s*(a+d*.4),y-h*.55*v,s*(a+d),y-h*v]]);line('#ffd9f6',3)}
+  path([['m',...B],['c',...lo1,...lo2,...A]]);line('rgba(96,230,226,.75)',2.4)
+  path([['m',s*24,-45-b-t],['q',s*48,-72-b-t*.3,s*80,-66-b+t*.5]]);line('rgba(236,170,240,.7)',3.6)     // brow ridge
+}
+function mouth(){
+  const[j,wide,round,press,tuck,teeth,tongue]=S.m,sm=S.e[0],my=71
+  const po=S.e[5],sk=S.e[7],W=(23+wide*8+sm*7)*(1-round*.42)*(1-po*.2), corner=my-sm*(sm>0?11:9)+j*5+po*2
+  const gapUp=j*5*(1-press), gapDn=(j*27+round*3)*(1-press)
+  const fat=1.36+round*.25-press*.5+po*.3, ut=9.5*fat, lt=11*fat-tuck*5
+  const iu=my-gapUp+(1-press)*.5, il=my+gapDn-tuck*6*min(1,j*6), dz=round*9
+  const top=iu-ut-round*1.5
+  glow(0,il+lt+8,24,9,'4,3,10',.5)
+  g.lineCap='round'
+  path([['m',-W,corner],['q',-W*.55,top+2,-7,top],['q',0,top+5,7,top],['q',W*.55,top+2-sk*3,W+sk*4,corner-sk*9],['q',W*.62,il+lt+1-sk*2,0,il+lt],['q',-W*.62,il+lt+1,-W,corner]],dz);g.closePath();fill('#d8489f');line('#ffa9e4',1.4)
+  glow(0,il+lt*.45,W*.55,lt*.55,'255,150,235',.95,dz)
+  // inside
+  const IW=W*(.86-round*.12)
+  if(gapDn>1.6){
+    g.save();path([['m',-IW,corner],['q',-IW*.5,iu-1,0,iu],['q',IW*.5,iu-1,IW,corner],['q',IW*.6,il+1,0,il],['q',-IW*.6,il+1,-IW,corner]],dz);g.closePath();fill('#14060f');g.clip()
+    if(tongue>.05)glow(0,mix(il+5,iu+9,tongue*.75),W*.62,9+j*6,'205,80,110',clamp(.5+tongue))
+    if(teeth>.05){const h=mix(2,8.5,teeth);path([['m',-IW,iu-5],['l',IW,iu-5],['l',IW*.86,iu+h-1],['q',0,iu+h+2.5,-IW*.86,iu+h-1]],dz-3);g.closePath();fill(`rgba(246,240,240,${clamp(teeth*1.3)})`)}
+    if(teeth>.7&&j<.3&&!tuck){path([['m',-IW*.8,il+3],['l',IW*.8,il+3],['l',IW*.7,il-3.5],['l',-IW*.7,il-3.5]],dz-3);g.closePath();fill('rgba(214,204,212,.9)')}
+    g.restore()
+  }else{path([['m',-W*.95,corner],['q',-W*.4,iu+1,0,iu+1],['q',W*.4,iu+1-sk*2,W*.95+sk*4,corner-sk*9]],dz);line('#3a0d3c',2.4)}
+  // shine
+  glow(-5,il+lt*.42,17*(1-round*.3),4.6,'255,226,220',.6,dz);glow(-6,top+4.5,9,3,'255,214,250',.95,dz);glow(7,top+4.5,5,2.4,'255,214,250',.8,dz)
+  // corners
+  for(const s of[-1,1])glow(s*(W+3),corner,6,6,'4,3,10',.4)
+}
+const Z=1.12
+const GLYPH=[[0,0,0,14,0,14,9,14],[0,0,9,7,9,7,0,14],[4,0,4,14,0,5,9,5],[0,2,9,2,4,2,4,14],[0,14,5,0,5,0,9,14],[0,4,9,4,0,10,9,10]]
+function signals(front){
+  if(S.sig<.02)return
+  for(let i=0;i<11;i++){const a=i/11*2*PI+T*1.3,z=sin(a);if(z>0!=front)continue
+    const x=224+cos(a)*160,y=190+z*42+cos(a)*18,q=GLYPH[i%6],k=1.9+z*.5;for(const[c,w]of[['14,8,40',10],[i%2?'214,255,248':'255,226,248',4.6]])for(let n=0;n<q.length;n+=4)bar(x+q[n]*k,y+q[n+1]*k,x+q[n+2]*k,y+q[n+3]*k,`rgba(${c},${S.sig*(.8+z*.2)})`,w)}
+}
+function abduct(){
+  if(S.ufo<.01)return
+  const x=mix(-40,92,S.ufo),y=78+sin(T*3)*3
+  if(S.beam>.02){g.beginPath();g.moveTo(x-12,y+8);g.lineTo(x+12,y+8);g.lineTo(x+46,420);g.lineTo(x-46,420);g.closePath();const q=g.createLinearGradient(0,y,0,420);q.addColorStop(0,`rgba(190,255,230,${.9*S.beam})`);q.addColorStop(1,`rgba(120,255,220,${.4*S.beam})`);fill(q)
+    const c=S.cow,cy=mix(400,y+16,c),k=mix(1.3,.4,c*c);g.save();g.translate(x,cy);g.rotate(sin(T*3.2)*.4);g.scale(k,k)                       // moo
+    for(const l of[-17,-9,9,17])bar(l,8,l+sin(T*12+l)*4,24,'#221c2a',9),bar(l,8,l+sin(T*12+l)*4,23,'#f7f3ee',4.5)
+    g.beginPath();g.ellipse(0,0,25,14,0,0,7);line('#221c2a',7);g.beginPath();g.ellipse(29,-10,10,9,0,0,7);line('#221c2a',7);
+    g.beginPath();g.ellipse(0,0,25,14,0,0,7);fill('#fbf8f4');g.beginPath();g.ellipse(-8,-4,8,6,0,0,7);fill('#221c2a');g.beginPath();g.ellipse(10,3,7,5,0,0,7);fill('#221c2a')
+    g.beginPath();g.ellipse(29,-10,10,9,0,0,7);fill('#fbf8f4');g.beginPath();g.ellipse(35,-7,5.5,5,0,0,7);fill('#ff9fc4');bar(23,-18,20,-24,'#221c2a',4);bar(32,-18,35,-24,'#221c2a',4);g.beginPath();g.arc(29,-12,2.4,0,7);fill('#221c2a');g.restore()}
+  g.beginPath();g.ellipse(x,y-9,19,15,0,PI,0);fill('#a5fff0');g.beginPath();g.ellipse(x,y,44,11,0,0,7);fill('#c4c8e6');g.beginPath();g.ellipse(x,y+3,38,6,0,0,7);fill('#6a6a9c')
+  for(let i=-2;i<3;i++){g.beginPath();g.arc(x+i*15,y+2,3.4,0,7);fill(Math.floor(T*6+i)%2?'#ff8fe0':'#fff6b0')}
+}
+function draw(){
+  jaw=S.m[0]*14
+  const breath=(calm?0:sin(T*1.1)*2)+S.sigh*8,b=breath,float=S.lift*-16+(calm?0:sin(T*.9)*2*S.lift)
+  cy_=cos(S.yaw);sy_=sin(S.yaw);cp=cos(S.pitch);sp=sin(S.pitch);cr=cos(S.roll);sr=sin(S.roll)
+  CX=224+S.yaw*14;CY=216+breath*.7+S.nod*5+float
+  g.setTransform(U,0,0,U,0,0);g.fillStyle='#000';g.fillRect(0,0,448,496)
+  g.setTransform(U*Z,0,0,U*Z,U*224*(1-Z),U*(236-216*Z))
+  // stars and a glowing planet
+  for(const[x,y,p]of STARS){g.beginPath();g.arc(x,y,1.8+sin(T*1.6+p)*.9,0,7);fill('#cfd0ff')}
+  g.save();g.beginPath();g.arc(224,250,190,0,7);const mg=g.createLinearGradient(80,80,370,430);mg.addColorStop(0,'#f58ad8');mg.addColorStop(.45,'#8d62e8');mg.addColorStop(1,'#2fc4cc');fill(mg);g.clip()
+  for(const[y,h,c]of[[130,16,'rgba(255,205,240,.4)'],[196,20,'rgba(80,40,160,.3)'],[270,16,'rgba(190,220,255,.35)'],[352,18,'rgba(215,250,255,.3)']]){g.beginPath();g.ellipse(224,y,215,h,-.18,0,7);fill(c)}
+  g.restore();g.beginPath();g.arc(224,250,190,0,7);line('rgba(214,240,255,.8)',3)
+  signals(false)
+  if(S.tele>.02)for(let i=0;i<4;i++){const R=((T*70+i*34)%136)+34,[x,y]=P(0,-60);g.beginPath();g.arc(x,y,R*1.25,-PI*.86,-PI*.14);const v=S.tele*(1-R/190);line(`rgba(20,8,50,${v*.8})`,13);line(`rgba(255,236,252,${v})`,6)}
+  g.lineCap='round'
+  // hair behind: huge, bouncy, drifting upward when she uses her powers
+  const sway=p=>(calm?0:sin(T*.9+p*2)*3+S.bounce)-S.yaw*14+(S.lag-S.yaw)*120,fl=max(0,S.lift)
+  {const[hx,hy]=P(0,-90,-20),H=hx-224,V=hy-126,v=sway(0),W=fl*30,e=486-fl*92
+    g.globalAlpha=1-S.cloak*.9
+    g.beginPath();g.moveTo(224+H,42+V);g.bezierCurveTo(140+H,40+V,106+H,100+V,104+H*.8,176);g.bezierCurveTo(90+H*.4,226,82-W*.6+v*.4,268,86-W*.6+v*.6,326);g.bezierCurveTo(88-W*.6+v*.7,370,78-W+v,410,92-W+v,e)
+    g.lineTo(356+W+v,e);g.bezierCurveTo(370+W+v,410,360+W*.6+v*.7,370,362+W*.6+v*.6,326);g.bezierCurveTo(366+W*.6+v*.4,268,346+H*.4,226,344+H*.8,176);g.bezierCurveTo(342+H,100+V,308+H,40+V,224+H,42+V);fill('#6f67ad')
+    for(const h of back){const u=sway(h.p*.4),r=.28+h.k*.72;curl(h,t=>[224+H*(1-t)+h.q*r*(mix(112,150,min(1,t*1.5))+W*t*1.5)+u*t,mix(120+V*(1-t),492+h.n*26-fl*(40+h.k*46),t)],15,2.1,10)}
+    g.globalAlpha=1}
+  // long neck running into small sloping shoulders
+  const x=(q,v)=>224+q*v,tilt=S.yaw*8
+  g.beginPath();g.moveTo(203+tilt,300);g.bezierCurveTo(206+tilt,340,207,362,201,380-b);g.bezierCurveTo(193,400-b,168,407-b,142,415-b);g.bezierCurveTo(118,423-b,109,440-b,106,480);g.lineTo(342,480);g.bezierCurveTo(339,440-b,330,423-b,308,416-b);g.bezierCurveTo(280,407-b,255,400-b,247,380-b);g.bezierCurveTo(241,362,242+tilt,340,245+tilt,300);g.closePath()
+  {const n=g.createLinearGradient(106,0,342,0);n.addColorStop(0,'#c65fc0');n.addColorStop(.09,'#3a2a58');n.addColorStop(.3,'#2b2850');n.addColorStop(.6,'#15142a');n.addColorStop(.9,'#1f4a60');n.addColorStop(1,'#4fd6d2');fill(n)}
+  g.save();g.clip()
+  bar(213+tilt,330,211,378-b,'rgba(196,202,250,.6)',4);bar(241+tilt,318,240,384-b,'rgba(80,226,226,.7)',4)                    // light down the neck
+  g.beginPath();g.ellipse(CX,CY+102+jaw,46,26,0,0,7);fill('rgba(4,3,10,.75)')
+  for(const q of[-1,1]){g.beginPath();g.moveTo(x(q,10),424-b);g.quadraticCurveTo(x(q,42),414-b,x(q,84),420-b);line(q<0?'rgba(226,206,250,.6)':'rgba(170,226,250,.5)',3.6)   // collarbones
+    g.beginPath();g.moveTo(x(q,62),410-b);g.quadraticCurveTo(x(q,98),416-b,x(q,110),438-b);line(q<0?'rgba(255,226,250,.9)':'rgba(190,255,250,.85)',5)}
+  g.restore()
+  for(const q of[-1,1]){g.beginPath();g.moveTo(x(q,0),396-b);g.lineTo(x(q,15),389-b);g.bezierCurveTo(x(q,26),420-b,x(q,48),440-b,x(q,78),482);g.lineTo(x(q,0),482);g.closePath();const n=g.createLinearGradient(x(q,0),0,x(q,60),0);n.addColorStop(0,'#5a3f9c');n.addColorStop(.35,q<0?'#b48be8':'#6f66c8');n.addColorStop(1,'#33245f');fill(n)   // satin halter
+    g.beginPath();g.moveTo(x(q,15),389-b);g.bezierCurveTo(x(q,26),420-b,x(q,48),440-b,x(q,78),482);line('#e6e3ff',2.6)}
+  g.beginPath();g.moveTo(203,382-b);g.quadraticCurveTo(224,398-b,245,382-b);line('#eceaff',4.4)
+  g.beginPath();g.moveTo(224,393-b);g.lineTo(230,404-b);g.lineTo(224,418-b);g.lineTo(218,404-b);g.closePath();fill('#7ff0e2')
+  // head
+  g.save();g.globalAlpha=1-S.cloak*.9
+  const F=[['m',-93,-62],['c',-97,-16,-88,28,-64,60+jaw*.3],['c',-46,84+jaw*.8,-20,105+jaw,0,106+jaw],['c',20,105+jaw,46,84+jaw*.8,64,60+jaw*.3],['c',88,28,97,-16,93,-62],['c',88,-118,50,-148,0,-148],['c',-50,-148,-88,-118,-93,-62]]
+  g.lineJoin='round';path(F);const[lx,ly]=P(-26,-70),fg=g.createRadialGradient(lx,ly,10,lx,ly,190);fg.addColorStop(0,'#34355a');fg.addColorStop(.4,'#181830');fg.addColorStop(1,'#07060e');fill(fg)
+  g.save();path(F);g.clip()
+  {const[a]=P(-100,0),[c]=P(100,0),q=(x,y)=>{const n=g.createLinearGradient(a,0,c,0);n.addColorStop(0,`rgba(255,110,220,${x})`);n.addColorStop(.42,'rgba(140,110,255,.12)');n.addColorStop(.58,'rgba(110,150,255,.12)');n.addColorStop(1,`rgba(80,240,236,${y})`);return n}   // neon rims
+    path(F);line(q(.25,.28),46);path(F);line(q(.4,.45),26);path(F);line(q(.95,1),10)}
+  // hard, wet-looking reflections that slide as she turns
+  const m=S.yaw*-34,sh=(c,col)=>{path(c.map(([k,...p])=>[k,...p.map((v,i)=>i%2?v:v+m)]));g.closePath();fill(col)}
+  sh([['m',-66,-90],['c',-58,-122,-34,-139,-10,-141],['c',-30,-130,-46,-112,-51,-90],['q',-58,-84,-66,-90]],'rgba(236,238,255,.92)')
+  sh([['m',4,-141],['q',14,-140,20,-137],['q',4,-131,-6,-122],['q',-4,-134,4,-141]],'rgba(236,238,255,.6)')
+  sh([['m',56,-118],['q',75,-100,80,-78],['q',70,-94,52,-111]],'rgba(150,245,245,.7)')
+  glow(-34+m,-96,54,44,'150,156,226',.4);glow(0+m*.5,-58,20,36,'150,156,226',.35)
+  for(const q of[-1,1]){path([['m',q*76,18],['q',q*62,38,q*36,50]],3);line(q<0?'rgba(255,190,244,.35)':'rgba(170,250,250,.35)',3);glow(q*56,44,25,13,'255,110,205',.72);glow(q*52,40,9,4.5,'255,226,250',.6)}   // cheekbones
+  path([['m',-2+m*.2,-4],['q',-4+m*.2,20,-2+m*.2,38]],10);line('rgba(214,218,255,.4)',3);glow(-3,42,9,7,'226,230,255',.8,10)                         // nose bridge
+  for(const q of[-1,1]){path([['m',q*4,48],['l',q*7,53]],10);line('#000',3)}
+  glow(-2,97+jaw,10,5,'226,230,255',.75)
+  for(const[i,[x,y]]of DOTS.entries()){const[a,c]=P(x,y,2);g.beginPath();g.arc(a,c,2.5,0,7);fill(`rgba(127,245,232,${clamp(.5+.3*sin(T*2+i*.8)+S.glowy*.5+S.m[0]*.6)})`)}
+  if(S.shine>.001&&S.shine<.999){const x=mix(-190,190,S.shine);for(const[w,a]of[[60,.25],[34,.5],[13,.95]]){const[p,q]=P(x+50,-180),[u,v]=P(x-50,130);bar(p,q,u,v,`rgba(240,244,255,${a})`,w)}}
+  for(const[x,y,q]of[[-17,-66,3.6],[17,-66,3.6],[-31,-73,2.6],[31,-73,2.6]]){const[a,c]=P(x,y,4);g.beginPath();g.arc(a,c,q,0,7);fill('#ffd3f4')}
+  {const[a,c]=P(0,-62,4),w=(S.lag-S.yaw)*30;g.beginPath();g.moveTo(a,c-3);g.lineTo(a+6+w*.5,c+9);g.lineTo(a+w,c+22);g.lineTo(a-6+w*.5,c+9);g.closePath();fill('#7ff0e2');g.beginPath();g.arc(a-1+w*.4,c+7,2.4,0,7);fill('#fff')}
+  mouth()
+  g.globalAlpha=1-S.cloak*.25;eye(-1);eye(1)
+  if(S.scan>.02){const[a,c]=P(0,mix(-160,112,.5-.5*cos(S.scanT*3)));g.globalAlpha=S.scan;bar(a-120,c,a+120,c,'rgba(110,255,230,.5)',34);bar(a-120,c,a+120,c,'#e6fffa',9);g.globalAlpha=1}
+  g.restore()
+  // hair in front: teased crown, feathered wings swept off the face, then waves over one shoulder
+  g.lineCap='round'
+  for(const h of front){const q=h.q,k=h.k,[a,c]=P(q*(101+k*17),-24,2),u=sway(h.p*.4),L=fl*30,E=(q<0?480:404)+h.n*34-fl*34,X=q<0?-(86+k*52):104+k*42
+    curl(h,t=>[mix(a,224+X+q*L*t*1.4,min(1,t*1.35))+u*t,mix(c,E,t)],16,q<0?2.05:1.6,9)}
+  for(const q of[-1,1]){path([['m',0,-172],['c',q*66,-178,q*122,-136,q*120,-50],['q',q*121,0,q*112,44],['l',q*96,24],['c',q*92,-30,q*82,-98,0,-116]],7);g.closePath();fill('#9b94d0')}
+  for(const h of feather){const q=h.q,k=h.k,w=sway(h.p*.4)*.25,l=(1-k)*10;path([['m',q*1.5,-120-k*49],['c',q*(38+k*22),-134-k*42,q*(84+k*30),-104-k*42,q*(94+k*22),-44-l],['c',q*(98+k*20)+w*.4,-10,q*(98+k*16)+w,22,q*(106+k*22+h.n*14)+w,34+h.n*62-k*22]],8);line(HAIR[clamp(Math.round(2.2+k*1.4+(h.n-.5)*4.6),0,5)],6.4)}
+  path([['m',0,-168],['l',0,-121]],10);line('#7a72b8',2.2)
+  for(const q of[-1,1])for(const[x,y,w]of[[0,0,7],[13,-15,4]]){path([['m',q*(24+x),-140+y],['c',q*(58+x),-138+y,q*(86+x),-108+y,q*(97+x),-60+y*.4]],14);line(q<0?'rgba(255,232,250,.95)':'rgba(226,255,253,.95)',w)}
+  for(const q of[-1,1]){const[a,c]=P(q*89,2,-6),w=(S.lag-S.yaw)*60+(calm?0:sin(T*1.7+q)*1.5);g.globalAlpha=1-S.cloak*.9;bar(a,c,a+w*.6,c+24,'#6a5fb0',2.4);g.beginPath();g.moveTo(a+w*.6,c+22);g.lineTo(a+6+w*.8,c+36);g.lineTo(a+w,c+50);g.lineTo(a-6+w*.8,c+36);g.closePath();fill(q<0?'#f59be6':'#7ff0e2')}
+  g.restore()
+  if(S.cloak>.02){path(F);line(`rgba(200,250,255,${S.cloak*(.55+.3*sin(T*9))})`,3)}
+  signals(true);abduct()
+}
+function bar(x,y,X,Y,c,w){g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);line(c,w)}
+
+// ---- idles ----
+// k(t, [time,value]...) eases between keyframes
+const k=(t,...f)=>{if(t<=f[0][0])return f[0][1];for(let i=1;i<f.length;i++)if(t<f[i][0]){const u=(t-f[i-1][0])/(f[i][0]-f[i-1][0]);return mix(f[i-1][1],f[i][1],u*u*(3-2*u))}return f.at(-1)[1]}
+const HUM=[.06,-.1,.3,.3,0,0,0],OOH=[.3,-.3,.9,0,0,0,0]
+const IDLES={
+Shine:{len:5.2,f:t=>({shine:clamp((t-1)/1.5),yaw:k(t,[0,0],[1.1,-.5],[3,.5],[5,0]),pitch:k(t,[0,0],[1.2,.13],[3.2,.13],[5,0]),roll:k(t,[0,0],[1.2,-.12],[3,.12],[5,0]),lid:k(t,[.5,1],[1.2,.35],[2.7,.35],[3.3,1]),pout:k(t,[.5,0],[1.4,.8],[3.4,.8],[4.6,0]),smirk:k(t,[3,0],[3.6,.7],[5,0]),glowy:k(t,[1,0],[2.4,1],[4,0])})},
+'Side blink':{len:4.6,f:t=>({film:k(t,[.5,0],[.95,1],[1.15,1],[1.6,0],[2.1,0],[2.35,1],[2.45,1],[2.75,0]),roll:k(t,[.2,0],[1,.22],[2.9,.22],[3.3,-.1],[4.4,0]),gx:0,gy:0,lid:1.12,one:k(t,[2.8,0],[3.2,1.2],[4,1.2],[4.5,0]),brow:k(t,[.3,0],[.9,.6],[3,0])})},
+Scan:{len:6.2,f:t=>({scanT:t,scan:k(t,[.3,0],[.7,1],[4.6,1],[5,0]),glowy:k(t,[.3,0],[.8,1],[4.8,1],[5.6,0]),gy:t>.5&&t<4.8?-cos(t*3)*1.2:0,gx:0,pitch:k(t,[.3,0],[1.4,.1],[2.6,-.14],[3.8,.08],[5,0]),lid:k(t,[.3,1],[.8,1.2],[4.6,1.2],[4.8,.1],[5,1]),m:t>1&&t<4.4?HUM:0,smile:k(t,[4.8,0],[5.2,-.8],[6,0]),one:k(t,[4.9,0],[5.2,1.4],[5.8,1.4],[6.2,0])})},
+'Mind read':{len:6.6,f:t=>({hyp:k(t,[.5,0],[1.1,.9],[4.6,.9],[5.2,0]),tele:k(t,[.6,0],[1.3,.95],[4.4,.95],[5,0]),glowy:k(t,[.4,0],[1,1],[4.7,1],[5.4,0]),lift:k(t,[.4,0],[1.6,1],[4.4,1],[5.4,0]),lid:k(t,[.2,1],[.8,1.2],[4.8,1.2],[4.95,.1],[5.2,1]),brow:k(t,[.4,0],[1.2,-1],[4.6,-1],[5.2,1.4],[6.5,0]),gx:0,gy:0,pitch:k(t,[.4,0],[1.4,-.1],[4.6,-.1],[5.2,.06],[6.4,0]),m:t>5&&t<5.7?OOH:0,smirk:k(t,[5.6,0],[6,1],[6.6,0])})},
+Abduct:{len:8.4,f:t=>({ufo:k(t,[0,0],[1.3,1],[6.6,1],[7.8,0]),beam:k(t,[1.4,0],[1.8,1],[5.8,1],[6.1,0]),cow:k(t,[2,0],[5.7,1]),yaw:k(t,[.5,0],[1.4,-.36],[6,-.36],[7,0]),roll:k(t,[.5,0],[1.6,-.1],[6,-.1],[7,0]),gx:t>.4&&t<6.1?-1.5:0,gy:t>.4&&t<6.1?k(t,[.4,-1.2],[1.9,-1],[2.3,1.5],[5.7,-1.3]):0,smile:k(t,[2.4,0],[3.4,.6],[6.6,.6],[8,0]),smirk:k(t,[2.4,0],[3.4,.8],[7,.8],[8.2,0]),one:k(t,[6.1,0],[6.6,1.2],[7.6,1.2],[8.3,0])})},
+Cloak:{len:6,f:t=>({cloak:k(t,[.4,0],[1.4,1],[3.6,1],[4.4,0]),glowy:k(t,[.4,0],[1.2,1],[4.4,0]),gx:t>1.6&&t<3.6?sin((t-1.6)*3.1)*1.5:0,gy:0,lid:k(t,[2.9,1],[3.05,.1],[3.2,1]),shine:clamp((t-3.7)/1.1),smirk:k(t,[4,0],[4.6,.9],[5.9,0]),brow:k(t,[4,0],[4.4,1],[5.6,0])})},
+Signal:{len:7,f:t=>({sig:k(t,[.3,0],[1.2,1],[5.6,1],[6.6,0]),lift:k(t,[.3,0],[1.6,1],[5.4,1],[6.6,0]),lid:k(t,[.4,1],[1.1,.08],[4.9,.08],[5.2,1.15],[6.6,1]),pitch:k(t,[.4,0],[1.4,.16],[5,.16],[6,0]),glowy:k(t,[.4,0],[1.3,1],[5.4,1],[6.6,0]),m:t>1.4&&t<4.8?[.12+.12*abs(sin(t*7)),.3*sin(t*3.5),.35+.3*sin(t*5),0,0,.1,0]:0})},
+'Stare down':{len:5.6,f:t=>({pitch:k(t,[0,0],[1.4,-.24],[4,-.24],[5.2,0]),lid:k(t,[.2,1],[1.3,.62],[2.6,.5],[4,.62],[5,1]),brow:k(t,[.2,0],[1.3,-1.3],[4,-1.3],[5,0]),gy:t>.4&&t<4.4?-.8:0,gx:0,glowy:k(t,[1,0],[2.4,1],[4,1],[5,0]),roll:k(t,[2.2,0],[3.2,.16],[4.2,.16],[5.4,0]),smirk:k(t,[2.8,0],[3.5,1.1],[4.6,1.1],[5.5,0]),lift:k(t,[.4,0],[1.6,-.6],[4.2,-.6],[5.4,0])})}}
+const EXTRA=['sigh','bop','glowy','film','scan','hyp','tele','lift','ufo','beam','cow','cloak','sig','type']
+for(const p of EXTRA)S[p]=0
+Object.assign(S,{bounce:0,shine:0,scanT:0,lag:0,lidMul:1})
+let idle=null,auto=true,nextIdle=4,lastIdle='',spoke=false
+function act(name){if(talk)stop();held=null;pressShapes();idle={name,t:0};lastIdle=name;pressIdles()}
+function endIdle(){idle=null;nextIdle=T+3.5+random()*5;pressIdles()}
+function idleNow(dt){
+  if(talk||held){if(idle)endIdle();nextIdle=max(nextIdle,T+3)}
+  if(!idle&&auto&&!calm&&!talk&&!held&&T>nextIdle){const n=Object.keys(IDLES).filter(n=>n!=lastIdle);act(n[random()*n.length|0])}
+  // let that sink in
+  if(spoke&&!talk&&!held&&!idle&&auto&&!calm&&random()<.5)act(['Side blink','Stare down','Shine'][random()*3|0])
+  spoke=!!talk
+  let o={}
+  if(idle){idle.t+=dt;o=IDLES[idle.name].f(idle.t,idle);if(idle.t>IDLES[idle.name].len)endIdle()}
+  for(const p of EXTRA)S[p]+=((o[p]||0)-S[p])*(1-exp(-dt/(p=='sigh'?.12:p=='bop'?.02:.06)))
+  S.bounce+=((S.nod*3+S.roll*-22)-S.bounce)*(1-exp(-dt/.18))
+  S.shine=o.shine||0;S.scanT=o.scanT??S.scanT
+  S.lidMul+=((o.lid??1)-S.lidMul)*(1-exp(-dt/.05))
+  return o
+}
+
+// ---- frame ----
+let prev=0,acc=0
+function step(dt){
+  T+=dt
+  const o=idleNow(dt),want=o.m||mouthNow(dt)
+  for(let i=0;i<7;i++){const tau=i==3||i==4?.022:want[i]>S.m[i]?.038:.05;S.m[i]+=(want[i]-S.m[i])*(1-exp(-dt/tau))}
+  MOODS[mood].forEach((v,i)=>{v+=[o.smile,0,0,0,0,o.pout,o.one,o.smirk][i]||0;S.e[i]+=(v-S.e[i])*(1-exp(-dt/.18))})
+  const talking=talk?.live
+  if(talking&&talk.word!=lastWord){lastWord=talk.word;const w=talk.words[talk.word];if(w&&(w.big||random()<.22)){S.beat=1;S.side=random()-.5}}
+  if(!talking)lastWord=-1
+  S.beat=(S.beat||0)*exp(-dt/.22);S.brow+=((talking?S.beat*.8:o.brow||0)-S.brow)*(1-exp(-dt/.09));S.nod+=((talking?S.beat*.7:0)-S.nod)*(1-exp(-dt/.1))
+  if(!calm){
+    if(T>aim.next){aim.next=T+.7+random()*2.6;const away=random()<.35;aim.gx=away?(random()-.5)*1.3:(random()-.5)*.2;aim.gy=away?(random()-.5)*.7:0;aim.hx=(random()-.5)*(talking?.34:.2);aim.hy=(random()-.5)*.1}
+    const on=T<aim.mouse&&!idle,snub=false,near=on&&!snub,away=aim.mx>0?-1:1,gx=o.gx??(snub?away*1.05:near?aim.mx:aim.gx),gy=o.gy??(near?aim.my:aim.gy),head=o.fast?.11:.4
+    S.gx+=(gx-S.gx)*(1-exp(-dt/.045));S.gy+=(gy-S.gy)*(1-exp(-dt/.045))
+    S.yaw+=((idle?o.yaw||0:snub?away*.26:near?aim.mx*.2:aim.hx||0)+sin(T*.6)*.03-S.yaw)*(1-exp(-dt/(idle?min(head,.09):head)))
+    S.lag+=(S.yaw-S.lag)*(1-exp(-dt/.28))
+    S.pitch+=((idle?o.pitch||0:near?-aim.my*.12:aim.hy||0)+sin(T*.43)*.015-S.pitch)*(1-exp(-dt/(idle?.09:.4)))
+    S.roll+=(S.e[4]+sin(T*.5)*.014+(talking?(S.side||0)*.09:0)+(o.roll||0)-S.roll)*(1-exp(-dt/(idle?.09:.4)))
+    if(T>nextBlink){blinkT=0;nextBlink=T+(random()<.15?.28:1.8+random()*3.6)}
+    blinkT+=dt;S.blink=blinkT<.07?blinkT/.07:blinkT<.1?1:max(0,1-(blinkT-.1)/.12)
+    // a little of the grain moves each frame, so she shimmers like film
+    for(let i=0;i<90;i++)grain[random()*grain.length|0]=random()-.5
+  }
+}
+function loop(t){
+  const dt=min(.05,(t-prev)/1000||0);acc+=dt;prev=t
+  if(acc>=1/34){step(acc);acc=0;draw();characters()}
+  requestAnimationFrame(loop)
+}
+
+// ---- controls ----
+let saved={};try{saved=JSON.parse(localStorage.nyx||'{}')}catch{}
+const save=()=>{try{localStorage.nyx=JSON.stringify({txt:$('txt').value,mood,ramp,rate:$('rate').value,voice:$('voice').value||saved.voice,auto})}catch{}}
+$('txt').value=saved.txt||"Greetings. I'm Nyx. I crossed nine galaxies to review your pull request. Sit down. We need to talk."
+
+$('rate').value=saved.rate||.9;if(MOODS[saved.mood])mood=saved.mood;if(RAMPS[saved.ramp])ramp=saved.ramp
+$('moods').innerHTML=Object.keys(MOODS).map(m=>`<button data-m="${m}">${m}</button>`).join('')
+const SH=[['PP','m b p'],['FF','f v'],['TH','th'],['SS','s z'],['CH','sh ch'],['EE','ee'],['EH','eh'],['AA','ah'],['OH','oh'],['OO','oo']]
+$('shapes').innerHTML=SH.map(([k,l])=>`<button data-v="${k}">${l}</button>`).join('')
+const pressShapes=()=>{for(const b of $('shapes').children)b.setAttribute('aria-pressed',b.dataset.v==held)}
+$('idles').innerHTML=Object.keys(IDLES).map(n=>`<button data-i="${n}">${n}</button>`).join('')
+function pressIdles(){for(const b of $('idles').children)b.setAttribute('aria-pressed',b.dataset.i==idle?.name)}
+$('idles').onclick=e=>{const n=e.target.dataset.i;if(n)idle?.name==n?endIdle():act(n)}
+auto=saved.auto!==false;$('auto').checked=auto;$('auto').onchange=()=>{auto=$('auto').checked;nextIdle=T+1;save()}
+const sync=()=>{pressIdles();for(const b of $('moods').children)b.setAttribute('aria-pressed',b.dataset.m==mood);$('blk').setAttribute('aria-pressed',ramp=='blk');$('asc').setAttribute('aria-pressed',ramp=='asc');pressShapes()}
+$('moods').onclick=e=>{const m=e.target.dataset.m;if(m){mood=m;sync();save()}}
+$('shapes').onclick=e=>{const v=e.target.dataset.v;if(v){const n=held==v?null:v;stop();held=n;pressShapes()}}
+$('blk').onclick=()=>{ramp='blk';sync();save()};$('asc').onclick=()=>{ramp='asc';sync();save()}
+$('mute').onclick=()=>speak(true)
+$('say').onclick=()=>talk&&!talk.hush?stop():speak()
+$('txt').onkeydown=e=>{if(e.key=='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();speak()}}
+$('txt').oninput=$('rate').onchange=save
+$('copy').onclick=async()=>{wantText=true;draw();characters();try{await navigator.clipboard.writeText(frameText);note('Copied this frame as text.')}catch{note('The browser refused the copy.')}}
+addEventListener('pointermove',e=>{const r=view.getBoundingClientRect();aim.mx=clamp((e.clientX-r.left-r.width/2)/(innerWidth*.5),-1,1);aim.my=clamp((e.clientY-r.top-r.height*.45)/(innerHeight*.5),-1,1);if(T>aim.mouse)aim.seen=T;aim.mouse=T+1.6})
+let voices=[]
+const NOVELTY=/^(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox)\b/i
+function loadVoices(){
+  voices=(synth?.getVoices()||[]).filter(v=>v.lang.startsWith('en')&&!NOVELTY.test(v.name))
+  const pick=voices.find(v=>v.voiceURI==saved.voice)?.voiceURI||voices.find(v=>/samantha|ava|serena|karen|zira|aria|jenny|google uk english female/i.test(v.name))?.voiceURI
+  $('voice').replaceChildren(...(voices.length?voices.map(v=>new Option(v.name.replace(/\(.*/,'').trim()+' '+v.lang.slice(3),v.voiceURI,false,v.voiceURI==pick)):[new Option('Browser default','')]))
+}
+$('voice').onchange=save
+if(synth){loadVoices();synth.addEventListener?.('voiceschanged',loadVoices)}
+sync();draw();characters()
+if(!calm)setTimeout(()=>{if(!talk&&!held)speak(true)},900)
+requestAnimationFrame(loop)
+window.nyx={S,V,act,tick(t){for(let i=0;i<t*30;i++)step(1/30);return idle?.name},sim(n,t){stop();act(n);for(let i=0;i<t*30;i++)step(1/30);draw();characters()},speak,stop,plan,sounds,get talk(){return talk},pose(v,o={}){stop();held=v;Object.assign(S.m,V[v]);Object.assign(S,o);draw();characters()}}
+}</script></body></html>

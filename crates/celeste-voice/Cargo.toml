@@ -1,0 +1,40 @@
+[package]
+name = "celeste-voice"
+default-run = "celeste-voice"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "celeste-voice"
+required-features = ["local"]
+
+[[bin]]
+name = "celeste-voice-demo"
+path = "src/demo.rs"
+required-features = ["demo"]
+
+[features]
+inference = ["dep:anyhow", "dep:clap", "dep:sherpa-onnx"]
+demo = [
+    "dep:anyhow", "dep:clap", "dep:tokio", "dep:celeste-client", "celeste-client/audio",
+    "dep:celeste-core", "dep:async-trait", "dep:serde_json",
+]
+smart-turn = ["inference", "dep:ort", "dep:ort-sys", "dep:rustfft"]
+local = ["smart-turn", "dep:celeste-audio", "dep:celeste-core", "dep:celeste-providers", "dep:tokio", "dep:futures-util"]
+
+[dependencies]
+celeste-audio = { workspace = true, features = ["devices"], optional = true }
+celeste-client = { workspace = true, optional = true }
+celeste-core = { workspace = true, optional = true }
+celeste-providers = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+anyhow = { version = "1", optional = true }
+clap = { workspace = true, optional = true }
+sherpa-onnx = { version = "=2.0.4", optional = true }
+# Sherpa already links ONNX Runtime. Request a compatible C API, not a second runtime.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-20"], optional = true }
+ort-sys = { version = "=2.0.0-rc.15", default-features = false, features = ["disable-linking"], optional = true }
+rustfft = { version = "6.4", optional = true }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>dev.celeste.avatar</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Celeste Avatar uses your microphone to talk with the local Celeste assistant.</string>
+</dict>
+</plist>

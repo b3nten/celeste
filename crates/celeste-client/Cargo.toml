@@ -3,7 +3,11 @@ name = "celeste-client"
 version.workspace = true
 edition.workspace = true
 
+[features]
+audio = ["dep:celeste-audio"]
+
 [dependencies]
+celeste-audio = { workspace = true, features = ["devices"], optional = true }
 async-stream = "0.3"
 async-trait.workspace = true
 celeste-core.workspace = true

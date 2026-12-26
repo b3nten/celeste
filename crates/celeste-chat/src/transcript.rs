@@ -97,7 +97,7 @@ pub fn wrap_line(text: &str, width: usize, mut emit: impl FnMut(&str)) {
 
 enum Entry {
     Speaker(&'static str),
-    Subagent(String),
+    Subagent(WorkerReport),
     Text(Role, String),
     MessageEnd,
     Reasoning(ReasoningRow),
@@ -163,6 +163,10 @@ struct ToolRow {
 }
 
 impl ToolRow {
+    fn expandable(&self) -> bool {
+        !matches!(self.name.as_str(), "close_worker" | "close_agent")
+    }
+
     fn render(&self, lines: &mut Vec<Line<'static>>, width: usize) {
         // Keep coordination calls in history so a later failure can appear in place.
         if matches!(
@@ -187,7 +191,7 @@ impl ToolRow {
             "inspect_agent" | "inspect_worker" => Some("inspect"),
             _ => None,
         };
-        let preview = if self.expanded { None } else { self.preview() };
+        let preview = self.preview();
         lines.push(status_header(
             symbol,
             color,
@@ -199,15 +203,24 @@ impl ToolRow {
             return;
         }
         if action.is_some() {
-            if let Some(text) = self.preview() {
-                tool_detail(lines, &text, width, dim());
+            // Show the full task below the header only when the preview was clipped.
+            if let Some(text) = preview.as_deref()
+                && lines
+                    .last()
+                    .is_some_and(|line| !line.to_string().ends_with(text))
+            {
+                lines.extend(
+                    wrap(text, width)
+                        .into_iter()
+                        .map(|line| Line::from(line.fg(dim()))),
+                );
             }
             if let Some(result) = &self.result {
-                tool_detail(
-                    lines,
-                    result.text(),
-                    width,
-                    if self.failed() { rose() } else { ink() },
+                let color = if self.failed() { rose() } else { ink() };
+                lines.extend(
+                    wrap(result.text(), width)
+                        .into_iter()
+                        .map(|line| Line::from(line.fg(color))),
                 );
             }
             return;
@@ -394,12 +407,83 @@ impl StatusRow {
     }
 }
 
+struct WorkerReport {
+    label: String,
+    body: String,
+    expanded: bool,
+}
+
+impl WorkerReport {
+    fn new(text: &str) -> Self {
+        let (label, body) = report_parts(text);
+        // Never fold a request for input or an error into routine activity.
+        let expanded = label.contains(" asks (")
+            || label == "awaiting answer"
+            || label.ends_with(" failed")
+            || label.ends_with("stopped at the round limit");
+        Self {
+            label,
+            body: body.trim().to_owned(),
+            expanded,
+        }
+    }
+
+    fn render(&self, lines: &mut Vec<Line<'static>>, width: usize) {
+        let mark = if self.expanded { "▾ " } else { "▸ " };
+        let mut header = Line::from(clip(mark, width).fg(accent()));
+        // Only shorten ordinary runtime headings. Keep failures and legacy labels intact.
+        let label = if !self.expanded
+            && (self.label.contains(" · idle") || self.label.contains(" · running"))
+        {
+            self.label.split(" · ").next().unwrap_or(&self.label)
+        } else {
+            &self.label
+        };
+        header.push_span(
+            clip(label, width.saturating_sub(header.width()))
+                .fg(accent())
+                .bold(),
+        );
+        let room = width.saturating_sub(header.width());
+        if !self.expanded && room > 3 {
+            // Render just the opening line, not a potentially large Markdown report.
+            let mut preview = Vec::new();
+            markdown::render(
+                &mut preview,
+                self.body.lines().next().unwrap_or_default(),
+                room - 3,
+            );
+            if let Some(first) = preview.first() {
+                let mut text = first.to_string();
+                if preview.len() > 1 {
+                    text.push('…');
+                }
+                header.push_span(" · ".fg(dim()));
+                header.push_span(clip(&text, room - 3).fg(dim()));
+            }
+        }
+        lines.push(header);
+        if !self.expanded {
+            return;
+        }
+        let start = lines.len();
+        markdown::render(lines, &self.body, width);
+        for line in &mut lines[start..] {
+            for span in &mut line.spans {
+                if span.style.fg == Some(ink()) {
+                    span.style.fg = Some(secondary());
+                }
+            }
+        }
+    }
+}
+
 // Only called for runtime-marked reports. Do not interpret a user's pasted
 // XML (or code in the body of a report) as an agent identity.
 fn report_parts(text: &str) -> (String, &str) {
     if let Some((heading, body)) = text.split_once('\n') {
         if let Some(label) = heading.strip_prefix("Subagent ") {
-            return (format!("↳ {label}"), body);
+            return (label.to_owned(), body);
         }
         // Pre-name transcripts used an XML wrapper.
         if heading.starts_with("<subagent ")
@@ -408,7 +492,7 @@ fn report_parts(text: &str) -> (String, &str) {
             let attr = |name: &str| heading.split_once(name)?.1.split_once('"').map(|(v, _)| v);
             let role = attr("name=\"").unwrap_or("Subagent");
             let id = attr("id=\"").unwrap_or("?");
-            return (format!("↳ {role} #{id}"), body);
+            return (format!("{role} #{id}"), body);
         }
     }
     ("Subagent".into(), text)
@@ -630,7 +714,8 @@ impl Transcript {
 
     pub fn toggle(&mut self, index: usize) {
         let expanded = match self.history.get_mut(index) {
-            Some(Entry::Tool(tool)) => &mut tool.expanded,
+            Some(Entry::Subagent(row)) => &mut row.expanded,
+            Some(Entry::Tool(tool)) if tool.expandable() => &mut tool.expanded,
             Some(Entry::Reasoning(row)) => &mut row.expanded,
             Some(Entry::Compaction(row)) => &mut row.expanded,
             _ => return,
@@ -666,7 +751,8 @@ impl Transcript {
             .take_while(move |&(_, &start)| start < top + height)
             .filter(|&(index, _)| match &self.history[index] {
                 Entry::Reasoning(row) => !row.text.trim().is_empty(),
-                Entry::Tool(_) | Entry::Compaction(_) => true,
+                Entry::Tool(tool) => tool.expandable(),
+                Entry::Subagent(_) | Entry::Compaction(_) => true,
                 _ => false,
             })
             .flat_map(move |(index, &start)| {
@@ -675,6 +761,12 @@ impl Transcript {
                     .get(index + 1)
                     .copied()
                     .unwrap_or(self.lines.len());
+                // Leave the report body available for drag-to-copy.
+                let end = if matches!(self.history[index], Entry::Subagent(_)) {
+                    start + 1
+                } else {
+                    end
+                };
                 (start.max(top)..end.min(top + height)).map(move |line| (line - top, index))
             })
     }
@@ -738,12 +830,8 @@ impl Transcript {
             }
         }
         if message.subagent_report {
-            let text = message.text();
-            let (header, body) = report_parts(&text);
-            self.history.push(Entry::Subagent(header));
             self.history
-                .push(Entry::Text(Role::Assistant, body.trim().to_owned()));
-            self.history.push(Entry::MessageEnd);
+                .push(Entry::Subagent(WorkerReport::new(&message.text())));
             return;
         }
         let speaker = match message.role {
@@ -997,10 +1085,14 @@ impl Transcript {
                 .offsets
                 .partition_point(|&offset| offset <= y)
                 .checked_sub(1)?;
-            let Entry::Text(role, body) = &self.history[index] else {
-                return None;
-            };
-            (self.offsets[index], *role, body.as_str())
+            let start = self.offsets[index];
+            match &self.history[index] {
+                Entry::Text(role, body) => (start, *role, body.as_str()),
+                Entry::Subagent(row) if row.expanded => {
+                    (start + 1, Role::Assistant, row.body.as_str())
+                }
+                _ => return None,
+            }
         };
         let mut rows = Vec::new();
         match role {
@@ -1015,7 +1107,11 @@ impl Transcript {
             }
             Role::Assistant => {
                 for (mut line, info) in markdown::selection_rows(body, self.width) {
-                    let x = line.spans.drain(..info.skip).map(|span| span.width()).sum();
+                    let x = line
+                        .spans
+                        .drain(..info.skip)
+                        .map(|span| span.width())
+                        .sum::<usize>();
                     rows.push(DragRow {
                         x,
                         text: line.to_string(),
@@ -1113,14 +1209,7 @@ impl Transcript {
             self.offsets.push(self.lines.len());
             match entry {
                 Entry::Speaker(label) => speaker(&mut self.lines, label),
-                Entry::Subagent(header) => {
-                    if self.lines.last().is_none_or(|line| !line.spans.is_empty()) {
-                        self.lines.push(Line::default());
-                    }
-                    for line in wrap(header, width) {
-                        self.lines.push(Line::from(line).fg(accent()).bold());
-                    }
-                }
+                Entry::Subagent(row) => row.render(&mut self.lines, width),
                 Entry::MessageEnd => self.lines.push(Line::default()),
                 Entry::Text(Role::Assistant, text) => {
                     markdown::render(&mut self.lines, text, width)
@@ -1503,7 +1592,7 @@ mod tests {
         transcript.toggle(1);
         let lines = transcript.visible(40, 10);
         assert_eq!(lines[0].to_string(), "✧ read a");
-        assert_eq!(lines[1].to_string(), "✦ read");
+        assert_eq!(lines[1].to_string(), "✦ read b");
         assert_eq!(lines.last().unwrap().to_string(), "  │ contents");
     }
 
@@ -1550,10 +1639,8 @@ mod tests {
         for text in [
             "delegate Ada · reviewer — Check migration",
             "follow_up Ada — Check tests",
-            "↳ Ada · reviewer · task 1 · idle",
-            "Passed",
-            "↳ legacy #2",
-            "Old report",
+            "▸ Ada · Passed",
+            "▸ legacy #2 · Old report",
         ] {
             assert!(output.contains(text), "{text} missing in {output}");
         }
@@ -1561,6 +1648,62 @@ mod tests {
             assert!(!output.contains(hidden), "{output}");
         }
         assert!(!output.contains("<subagent") && !output.contains('{') && !output.contains("**"));
+    }
+
+    #[test]
+    fn worker_reports_fold_independently_and_copy_without_the_rail() {
+        let mut chat = Transcript::default();
+        chat.area = Rect::new(0, 0, 40, 20);
+        for name in ["Ada", "Basil"] {
+            let mut message = Message::user(format!(
+                "Subagent {name} · worker · task 1 · idle\n**Passed**\n\nMore details"
+            ));
+            message.subagent_report = true;
+            chat.commit(message);
+        }
+        let folded = chat.visible(40, 20);
+        assert_eq!(folded.len(), 2);
+        assert_eq!(folded[0].to_string(), "▸ Ada · Passed");
+        assert_eq!(
+            chat.visible_toggles(20).collect::<Vec<_>>(),
+            [(0, 0), (1, 1)]
+        );
+        chat.toggle(0);
+        let open = chat.visible(40, 20);
+        assert!(open[0].to_string().starts_with("▾ Ada"));
+        assert_eq!(open[1].to_string(), "Passed");
+        assert_eq!(open.last(), folded.last());
+        assert_eq!(
+            chat.visible_toggles(20).collect::<Vec<_>>(),
+            [(0, 0), (open.len() - 1, 1)]
+        );
+        chat.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 0, 1));
+        assert_eq!(
+            chat.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 12, 1))
+                .as_deref(),
+            Some("Passed")
+        );
+        chat.toggle(0);
+        assert_eq!(chat.visible(40, 20), folded);
+        for width in 1..20 {
+            assert!(
+                chat.visible(width, 20)
+                    .iter()
+                    .all(|line| line.width() <= width)
+            );
+        }
+    }
+
+    #[test]
+    fn worker_questions_and_errors_start_open() {
+        for heading in [
+            "Ada asks (reply with send_worker to Ada)",
+            "Ada · worker · task 1 · failed",
+            "awaiting answer",
+            "Ada stopped at the round limit",
+        ] {
+            assert!(WorkerReport::new(&format!("Subagent {heading}\nDetails")).expanded);
+        }
     }
 
     #[test]
@@ -1579,7 +1722,9 @@ mod tests {
                 ToolCall::new("c", "close_worker", json!({"id":"Ada"})),
             ]));
             assert_eq!(transcript.visible(80, 10).len(), 1);
-            assert_eq!(transcript.visible_toggles(10).collect::<Vec<_>>(), [(0, 2)]);
+            assert!(transcript.visible_toggles(10).next().is_none());
+            transcript.toggle(2);
+            assert_eq!(transcript.visible(80, 10).len(), 1);
             transcript.finish_tool(ToolResult::ok("a", name, ToolOutput::text("ok")));
             assert_eq!(transcript.visible(80, 10).len(), 1);
             transcript.finish_tool(ToolResult::new("b", name, Err("worker unavailable")));

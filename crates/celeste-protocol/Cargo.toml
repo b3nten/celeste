@@ -10,6 +10,4 @@ celeste-core.workspace = true
 celeste-providers.workspace = true
 serde.workspace = true
 celeste-agent.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

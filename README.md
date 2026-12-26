@@ -10,11 +10,16 @@ Pick the smallest layer that owns the work you need. Only the server needs a run
 | `celeste-media` | Optional image preparation from files, bytes or RGBA pixels for `celeste_core::Attachment` |
 | `celeste-tools` | `Read`, `Write`, `Edit` and sandboxed `Bash`, all implementing `celeste_core::Tool` |
 | `celeste-sandbox` | Restricted subprocess execution independent of the agent and model |
-| `celeste-client` | A remote `Model` or an attachment to a server-managed conversation |
+| `celeste-client` | Remote inference, persistent sessions, or an embedded text or voice assistant with local tools |
 | `celeste-protocol` | Shared HTTP, SSE and WebSocket messages |
 | `celeste-auth` | OS keychain access and Codex browser authentication |
 | `celeste-server` | Provider registry, approvals, SQLite storage and live threads |
 | `celeste-chat` | Ratatui chat client and multiline editor |
+| `celeste-audio` | Optional device capture, echo cancellation, resampling and playback via `celeste-client`’s `audio` feature |
+| `celeste-avatar` | [Bevy talking-portrait voice demo](crates/celeste-avatar/README.md), ported from `avatar_demos/ada.html` (opt-in `bevy` feature) |
+| `celeste-voice` | [Server-backed voice demo and speech model setup](crates/celeste-voice/README.md) (optional `voice` feature on the server) |
+
+[Conversation architecture](docs/conversations.md) records which features belong to workspaces, future persistent Chats, and connection-scoped realtime agents. [Mistral voice feasibility](docs/mistral-voice.md) summarizes an optional cloud TTS experiment.
 
 ## Try it
 
@@ -130,7 +135,7 @@ Ask uses the current directory as its workspace. It can read files, run Bash wit
 
 ### Server client API
 
-The three entry points share a `ModelConfig`. A completion runs one inference, a turn runs an agent loop without a session, and a session persists a conversation.
+Choose by lifetime. A completion runs one inference, a turn runs an agent loop without retaining history, and a session persists a conversation. For an app-owned conversation that lives only as long as its connection, use [the realtime assistant](#embed-a-realtime-assistant). All accept `ModelConfig`.
 
 ```rust
 use celeste_client::{Client, Completion, ModelConfig, TurnRequest, TurnTool, WorkspaceConfig};
@@ -153,6 +158,34 @@ session.say(Message::user("Let's plan a refactor")).await?;
 ```
 
 `Completion::new` respects an explicit request reasoning setting over the model preference. `client.model(provider, name)` remains the `Model` adapter. For a custom system prompt or worker, pass `SessionOptions::from(model)` with the additional fields set to `client.session(...)`. `client.create(options)` remains an alias.
+
+### Embed a realtime assistant
+
+`client.assistant()` runs an in-memory conversation through the local server. The SDK drives the socket and executes registered client tools even when no UI is polling. There are no tools by default. Use `.tool(...)` or `.executor(...)` for application capabilities, and `.server_tool(ServerTool::WebFetch)` or `.server_tool(ServerTool::WebSearch)` for reviewed web access. The app must validate and authorize its own tools.
+
+```rust
+use celeste_client::{AssistantEvent, Client};
+
+let client = Client::local()?;
+let mut assistant = client.assistant()
+    .instructions("Help the user understand the active document.")
+    .connect().await?;
+assistant.set_context("selection", "fn main() {}").await?;
+assistant.say("What does this do?").await?;
+while let Some(event) = assistant.next().await? {
+    match event {
+        AssistantEvent::TextDelta(text) => print!("{text}"),
+        AssistantEvent::Done { .. } | AssistantEvent::Interrupted { .. } => break,
+        AssistantEvent::Error(message) => return Err(message.into()),
+        _ => {}
+    }
+}
+assistant.close().await;
+```
+
+Run the [automatic tool example](crates/celeste-client/examples/assistant.rs) with `cargo run -p celeste-client --example assistant`, or compare [manual dispatch](crates/celeste-client/examples/realtime.rs) with `client.realtime(...)`. Both require a running daemon and make billable model calls. The default router uses Fireworks. Both `client.assistant()` and `RealtimeOptions::default()` accept `.model(ModelConfig::new(provider, model))` and `.reasoning(Reasoning::Low)` independently. Import both types from `celeste_client`. Explicit reasoning overrides the model preference regardless of builder order; otherwise realtime uses the model preference or Off.
+
+For voice, enable `celeste-client/audio`, add `.voice()` before `.connect()`, and hold `let audio = assistant.start_audio().await?;` for as long as the devices should stay open. The server needs the `voice` feature and local speech packs; the client does not. See the [voice quickstart](crates/celeste-voice/README.md#server-backed-demo), including the optional notes demo and playback timings.
 
 ### Sending images
 
@@ -261,6 +294,8 @@ Example `config.ron` with a separate title model, reviewer and optional host com
 
 ### System prompts
 
+Built-in chat and default realtime assistants share [Celeste’s persona](assets/persona.md). For realtime connections without application instructions, the server appends your config directory’s `persona.md` and, for audio output, adds [spoken delivery guidance](assets/voice.md). A config `voice.md` replaces the delivery guidance (empty disables it). Reconnect to pick up edits. Explicit realtime `.instructions(...)` replaces Celeste’s identity and skips both personal files; audio output still gets the built-in delivery guidance. Workspace chat keeps its separate override rules below.
+
 `prompt.md` in the config directory replaces the system prompt for `celeste chat`, and `ask.md` replaces the shorter one `celeste ask` uses. Without them Celeste uses its built-in prompts. An empty file means a deliberately blank prompt; a file that exists but cannot be read is an error rather than a silent fallback. A system prompt set by an API client (`SessionOptions.system`) wins over `prompt.md`. `persona.md` in the config directory is appended to the chat system prompt whichever prompt is in effect, including the built-in default, `prompt.md` and a client-supplied system prompt. A missing or empty `persona.md` adds nothing; a file that exists but cannot be read is an error.
 
 A chat system prompt ends with a machine-written `<environment>` block naming the current UTC time and the model, rendered when the thread opens. While the thread lives, the model is kept current by the same `<environment>` block, added to the first request of a turn and only when the time or the model has changed since the model was last told. Neither copy is written to the history: the transcript and SQLite hold only what the user and the model said. Editing `prompt.md` or `persona.md` affects the next thread opened, not a thread already running.
@@ -275,7 +310,7 @@ The model is who you talk to. The optional worker is who it can delegate to. Cli
 
 **On the session list**, changes set the defaults for new sessions, saved in SQLite across launches. CLI model and reasoning overrides take precedence at startup. **Inside a thread**, changes apply only to that thread. `/new` uses the new-session defaults, a sibling created via `/threads` starts with the active thread’s settings, and `/fork` copies the saved settings along with history, not running workers. Returning to the session list restores the defaults.
 
-The transcript shows `delegate`, `follow_up` and `close`, but only shows `workers`, `inspect` and `wait_for` if they fail. `/workers` shows live and idle workers, their tasks and queued follow-ups. Select one with ↑/↓ and use Ctrl-X to stop it. Esc or `/back` returns to chat. The header shows when the parent is waiting. Steering interrupts a wait immediately without stopping workers; cancelling the turn stops its outstanding delegated work. A turn cannot finish successfully until worker reports have been delivered and the parent has responded. Idle conversations remain available for follow-up until closed or the live thread is torn down.
+The transcript shows `delegate`, `follow_up` and `close`, but only shows `workers`, `inspect` and `wait_for` if they fail. Worker reports start as one-line previews. Click a report header to expand or collapse its Markdown body. Questions and failures start expanded. `/workers` shows live and idle workers, their tasks and queued follow-ups. Select one with ↑/↓ and use Ctrl-X to stop it. Esc or `/back` returns to chat. The header shows when the parent is waiting. Steering interrupts a wait immediately without stopping workers; cancelling the turn stops its outstanding delegated work. A turn cannot finish successfully until worker reports have been delivered and the parent has responded. Idle conversations remain available for follow-up until closed or the live thread is torn down.
 
 Workers share the workspace, ordinary tools, instructions and approval policy but have separate histories and cannot delegate. The parent must include relevant decisions and plan steps in each assignment. A blocked worker can use `ask_parent` to pause for clarification. The question interrupts a wait and appears in the transcript. The next `send_worker` to that worker after the parent sees the question answers it in place, rather than queuing another task. A worker may send task text, instructions and tool results to a different provider. Worker requests may incur charges. `max_workers` in `config.ron` limits concurrent work (default 6). The application no longer loads `agents/*.ron` or uses saved role selections. Existing files are left untouched and old threads open with workers off. The embedded `celeste-agent` API still supports named subagent roles.
 

@@ -1857,7 +1857,8 @@ async fn tool_rows_toggle_independently_across_results_resize_and_reused_ids() {
     )]));
     let screen = render(&mut app, 48, 24);
     assert!(screen.contains("✧ bash pwd"));
-    assert_eq!(screen.matches("false").count(), 1);
+    assert!(screen.contains("✕ bash false"));
+    assert!(screen.contains("\"command\": \"false\""));
     assert!(!screen.contains("contents"));
     app.handle(click(&screen, "read first.txt")).await.unwrap();
     let screen = render(&mut app, 48, 24);
@@ -1890,8 +1891,8 @@ async fn expanding_a_long_result_at_the_bottom_keeps_its_header_visible() {
     let screen = render(&mut app, 44, 12);
     app.handle(click(&screen, "✦ read")).await.unwrap();
     let screen = render(&mut app, 44, 12);
-    assert!(screen.lines().any(|line| line.trim_end() == "✦ read"));
-    assert!(screen.contains("large") && screen.contains("output"));
+    assert!(screen.lines().any(|line| line.trim_end() == "✦ read large"));
+    assert!(screen.contains("output"));
     app.handle(key(KeyCode::PageDown)).await.unwrap();
     let screen = render(&mut app, 44, 12);
     assert!(!screen.contains("✦ read"));

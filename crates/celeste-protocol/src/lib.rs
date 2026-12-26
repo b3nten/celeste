@@ -1,5 +1,6 @@
 pub mod http;
 mod turn;
+pub mod voice;
 pub use turn::*;
 
 pub use celeste_agent::{

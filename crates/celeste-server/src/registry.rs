@@ -18,6 +18,10 @@ use tokio::{sync::Mutex, task::spawn_blocking};
 const CATALOG: &str = "https://models.dev/api.json";
 const MAX_CATALOG_BYTES: usize = 64 * 1024 * 1024;
 
+pub(crate) const VOICE_PROVIDER: &str = "fireworks-ai";
+pub(crate) const VOICE_MODEL: &str =
+    "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast";
+
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
@@ -296,7 +300,20 @@ impl Registry {
             .cloned())
     }
 
-    pub(crate) fn resolve(&self, provider: &str, model: &str) -> celeste_core::Result<Arc<dyn Model>> {
+    pub(crate) fn resolve(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> celeste_core::Result<Arc<dyn Model>> {
+        self.resolve_inner(provider, model, false)
+    }
+
+    fn resolve_inner(
+        &self,
+        provider: &str,
+        model: &str,
+        fixed_router: bool,
+    ) -> celeste_core::Result<Arc<dyn Model>> {
         let Some(entry) = self
             .lookup(provider)
             .map_err(|error| ModelError::provider(provider, error.to_string()))?
@@ -313,7 +330,9 @@ impl Registry {
             model: model.into(),
             message: format!("{provider} is catalog-only; no native adapter is available"),
         })?;
-        if model.contains("::") || !entry.info.models.iter().any(|name| name == model) {
+        if model.contains("::")
+            || (!fixed_router && !entry.info.models.iter().any(|name| name == model))
+        {
             return Err(ModelError::BadModel {
                 model: model.into(),
                 message: format!("not registered for {provider}"),
@@ -367,6 +386,10 @@ struct RegisteredModel {
 }
 
 impl Registry {
+    /// Permit just the server's fixed router even when the catalog omits it.
+    pub(crate) fn voice_model(&self) -> celeste_core::Result<Arc<dyn Model>> {
+        self.resolve_inner(VOICE_PROVIDER, VOICE_MODEL, true)
+    }
     /// Snapshot only the capability, never the secret. Catalog-only entries
     /// without an account do not enable billable web requests.
     pub(crate) fn web_backend(&self) -> io::Result<&'static str> {
@@ -628,6 +651,30 @@ mod tests {
         assert!(parse_catalog(ProviderId::Mistral, FIXTURE).is_err());
         assert!(parse_catalog(ProviderId::OpenRouter, b"corrupt").is_err());
         assert!(native("genai_1").is_none());
+    }
+
+    #[tokio::test]
+    async fn voice_model_handles_unregistered_and_non_catalog_router() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry(dir.path(), Arc::new(FakeVault::default()));
+        let unregistered = registry.voice_model().unwrap();
+        assert_eq!(unregistered.spec().provider, VOICE_PROVIDER);
+        assert_eq!(unregistered.spec().name, VOICE_MODEL);
+
+        let mut entry = parse_catalog(
+            "fireworks-ai".parse().unwrap(),
+            br#"{"fireworks-ai":{"models":{"accounts/fireworks/models/deepseek-v4p1-flash":{}}}}"#,
+        )
+        .unwrap();
+        entry.context_windows.insert(VOICE_MODEL.into(), 4096);
+        registry
+            .register(entry, Some(Secret::ApiKey("fake-key".into())))
+            .await
+            .unwrap();
+        let registered = registry.voice_model().unwrap();
+        assert_eq!(registered.spec().provider, VOICE_PROVIDER);
+        assert_eq!(registered.spec().name, VOICE_MODEL);
+        assert_eq!(registered.spec().context_window, Some(4096));
     }
 
     #[tokio::test]

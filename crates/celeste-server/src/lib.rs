@@ -15,6 +15,8 @@ mod title;
 mod transport;
 mod turn;
 mod turn_tools;
+mod voice;
+mod voice_agent;
 mod worker;
 mod workspace;
 pub use transport::Listener;

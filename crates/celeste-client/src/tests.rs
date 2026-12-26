@@ -1,11 +1,14 @@
 use super::*;
-use std::net::Ipv4Addr;
+use celeste_protocol::voice::{self, Command as VoiceCommand, Event as VoiceControl};
+use futures_util::SinkExt as _;
+use std::{net::Ipv4Addr, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
 };
+use tokio_tungstenite::tungstenite::Message as WireMessage;
 
-async fn endpoint() -> (TcpListener, Client) {
+pub(crate) async fn endpoint() -> (TcpListener, Client) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let client = Client::new(Endpoint {
         port: listener.local_addr().unwrap().port(),
@@ -402,5 +405,358 @@ async fn turn_finish_returns_the_result_after_the_stream_was_consumed() {
         vec![celeste_core::Message::assistant("done")]
     );
     assert_eq!(completed.usage.output_tokens, 2);
+    peer.await.unwrap();
+}
+
+pub(crate) async fn voice_socket(
+    socket: &TcpListener,
+    endpoint: &Endpoint,
+) -> tokio_tungstenite::WebSocketStream<TcpStream> {
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+    let (conn, _) = socket.accept().await.unwrap();
+    let mut io = BufReader::new(conn);
+    let hello = headers(&mut io).await;
+    let server = "f".repeat(64);
+    let proof = Handshake::new(endpoint, field(&hello, CHALLENGE).unwrap(), &server).unwrap();
+    let reply = format!(
+        "HTTP/1.1 204 No Content\r\n{CHALLENGE}: {server}\r\n{PROOF}: {}\r\n\r\n",
+        proof.server
+    );
+    io.write_all(reply.as_bytes()).await.unwrap();
+    let stream = io.into_inner();
+    let expected = proof.client;
+    tokio_tungstenite::accept_hdr_async(stream, move |request: &Request, response: Response| {
+        assert_eq!(request.method().as_str(), "GET");
+        assert_eq!(request.uri().path(), voice::PATH);
+        assert_eq!(
+            request
+                .headers()
+                .get("authorization")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            expected.as_str()
+        );
+        assert_eq!(
+            request.headers().get("upgrade").unwrap().to_str().unwrap(),
+            "websocket"
+        );
+        Ok(response)
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn voice_requires_an_authenticated_websocket_upgrade() {
+    let (socket, client) = endpoint().await;
+    let endpoint = client.0.clone();
+    let peer = tokio::spawn(async move {
+        let (mut io, request, _) = verified_request(&socket, &endpoint).await;
+        assert!(request.starts_with(&format!("GET {} HTTP/1.1\r\n", voice::PATH)));
+        assert_eq!(field(&request, "upgrade").unwrap(), "websocket");
+        assert!(field(&request, "sec-websocket-key").is_some());
+        io.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    assert!(matches!(client.voice().await, Err(Error::Protocol)));
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn voice_sends_control_and_audio_and_receives_events_concurrently() {
+    let (socket, client) = endpoint().await;
+    let endpoint = client.0.clone();
+    let samples: Vec<f32> = (0..voice::INPUT_SAMPLES)
+        .map(|i| (i as f32 / voice::INPUT_SAMPLES as f32) * 2.0 - 1.0)
+        .collect();
+    let sent_samples = samples.clone();
+    let peer = tokio::spawn(async move {
+        let mut ws = voice_socket(&socket, &endpoint).await;
+        let WireMessage::Text(text) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected a text control command");
+        };
+        assert_eq!(
+            text.as_str(),
+            serde_json::to_string(&VoiceCommand::Start { web: true }).unwrap()
+        );
+        let WireMessage::Binary(bytes) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected a binary audio frame");
+        };
+        assert_eq!(bytes.len(), voice::INPUT_SAMPLES * 2);
+        assert_eq!(
+            bytes.as_ref(),
+            voice::encode_input(&sent_samples).unwrap().as_slice()
+        );
+        let event = VoiceControl::Transcript {
+            text: "hello".into(),
+        };
+        ws.send(WireMessage::Text(
+            serde_json::to_string(&event).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+        let mut audio = 7u64.to_le_bytes().to_vec();
+        audio.extend_from_slice(&0i16.to_le_bytes());
+        audio.extend_from_slice(&16384i16.to_le_bytes());
+        audio.extend_from_slice(&(-32768i16).to_le_bytes());
+        ws.send(WireMessage::Binary(audio.clone().into()))
+            .await
+            .unwrap();
+        audio
+    });
+
+    let voice = client.voice().await.unwrap();
+    let (mut sender, mut receiver) = voice.split();
+    let send_samples = samples.clone();
+    let send = tokio::spawn(async move {
+        sender
+            .send(&VoiceCommand::Start { web: true })
+            .await
+            .unwrap();
+        sender.audio(&send_samples).await.unwrap();
+        sender
+    });
+    let receive = tokio::spawn(async move {
+        let control = receiver.next().await.unwrap();
+        let audio = receiver.next().await.unwrap();
+        (receiver, control, audio)
+    });
+    let (sender, (receiver, control, audio)) =
+        tokio::time::timeout(Duration::from_secs(5), async {
+            (send.await.unwrap(), receive.await.unwrap())
+        })
+        .await
+        .unwrap();
+    let raw_audio = peer.await.unwrap();
+    drop(sender);
+    drop(receiver);
+
+    match control {
+        VoiceEvent::Control(event) => assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            serde_json::to_value(&VoiceControl::Transcript {
+                text: "hello".into()
+            })
+            .unwrap()
+        ),
+        other => panic!("expected a control event, got {other:?}"),
+    }
+    assert_eq!(&raw_audio[..8], &7u64.to_le_bytes());
+    let (expected_id, expected_samples) = voice::decode_output(&raw_audio).unwrap();
+    match audio {
+        VoiceEvent::Audio { id, samples } => {
+            assert_eq!(id, 7);
+            assert_eq!(id, expected_id);
+            assert_eq!(samples.len(), 3);
+            assert_eq!(samples, expected_samples);
+        }
+        other => panic!("expected an audio event, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn voice_sender_validates_audio_length_before_sending() {
+    let (socket, client) = endpoint().await;
+    let endpoint = client.0.clone();
+    let peer = tokio::spawn(async move {
+        let mut ws = voice_socket(&socket, &endpoint).await;
+        let WireMessage::Binary(bytes) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected a binary audio frame");
+        };
+        assert_eq!(bytes.len(), voice::INPUT_SAMPLES * 2);
+        let WireMessage::Text(text) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected a text control command");
+        };
+        assert_eq!(
+            text.as_str(),
+            serde_json::to_string(&VoiceCommand::Start { web: false }).unwrap()
+        );
+    });
+
+    let voice = client.voice().await.unwrap();
+    let (mut sender, _receiver) = voice.split();
+    for len in [
+        0usize,
+        1,
+        voice::INPUT_SAMPLES - 1,
+        voice::INPUT_SAMPLES + 1,
+    ] {
+        let error = sender.audio(&vec![0.0; len]).await.unwrap_err();
+        assert!(
+            matches!(error, Error::Server(ref message) if message.contains("512")),
+            "{error}"
+        );
+    }
+    sender
+        .audio(&vec![0.0; voice::INPUT_SAMPLES])
+        .await
+        .unwrap();
+    sender
+        .send(&VoiceCommand::Start { web: false })
+        .await
+        .unwrap();
+    drop(sender);
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn voice_receiver_validates_server_frames() {
+    let (socket, client) = endpoint().await;
+    let endpoint = client.0.clone();
+    let peer = tokio::spawn(async move {
+        let mut ws = voice_socket(&socket, &endpoint).await;
+        let malformed = vec![
+            vec![0u8; 8],
+            vec![0u8; 7],
+            vec![0u8; 8 + (voice::MAX_AUDIO_SAMPLES + 1) * 2],
+            vec![0u8; 9],
+        ];
+        for bytes in malformed {
+            ws.send(WireMessage::Binary(bytes.into())).await.unwrap();
+        }
+        for text in ["{", "{}"] {
+            ws.send(WireMessage::Text(text.to_owned().into()))
+                .await
+                .unwrap();
+        }
+        let mut one = 11u64.to_le_bytes().to_vec();
+        one.extend_from_slice(&1i16.to_le_bytes());
+        ws.send(WireMessage::Binary(one.into())).await.unwrap();
+        let mut many = 12u64.to_le_bytes().to_vec();
+        for _ in 0..voice::MAX_AUDIO_SAMPLES {
+            many.extend_from_slice(&2i16.to_le_bytes());
+        }
+        ws.send(WireMessage::Binary(many.into())).await.unwrap();
+        ws.send(WireMessage::Text(
+            serde_json::to_string(&VoiceControl::SpeechStarted)
+                .unwrap()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    });
+
+    let voice = client.voice().await.unwrap();
+    let (_sender, mut receiver) = voice.split();
+    for _ in 0..6 {
+        assert!(matches!(receiver.next().await, Err(Error::Protocol)));
+    }
+    match receiver.next().await.unwrap() {
+        VoiceEvent::Audio { id, samples } => {
+            assert_eq!(id, 11);
+            assert_eq!(samples.len(), 1);
+        }
+        other => panic!("expected one-sample audio, got {other:?}"),
+    }
+    match receiver.next().await.unwrap() {
+        VoiceEvent::Audio { id, samples } => {
+            assert_eq!(id, 12);
+            assert_eq!(samples.len(), voice::MAX_AUDIO_SAMPLES);
+        }
+        other => panic!("expected full-size audio, got {other:?}"),
+    }
+    match receiver.next().await.unwrap() {
+        VoiceEvent::Control(event) => assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            serde_json::to_value(&VoiceControl::SpeechStarted).unwrap()
+        ),
+        other => panic!("expected a control event, got {other:?}"),
+    }
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn voice_receiver_treats_close_as_eof() {
+    let (socket, client) = endpoint().await;
+    let endpoint = client.0.clone();
+    let peer = tokio::spawn(async move {
+        let mut ws = voice_socket(&socket, &endpoint).await;
+        ws.send(WireMessage::Close(None)).await.unwrap();
+    });
+
+    let voice = client.voice().await.unwrap();
+    let (_sender, mut receiver) = voice.split();
+    let error = tokio::time::timeout(Duration::from_secs(5), receiver.next())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Io(ref e) if e.kind() == std::io::ErrorKind::UnexpectedEof),
+        "{error}"
+    );
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn voice_halves_keep_the_connection_alive_independently() {
+    let (socket, client) = endpoint().await;
+    let endpoint = client.0.clone();
+    let peer = tokio::spawn(async move {
+        let mut ws = voice_socket(&socket, &endpoint).await;
+        let WireMessage::Binary(bytes) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected a binary audio frame");
+        };
+        assert_eq!(bytes.len(), voice::INPUT_SAMPLES * 2);
+        drop(ws);
+
+        let mut ws = voice_socket(&socket, &endpoint).await;
+        let event = VoiceControl::Done { id: 3 };
+        ws.send(WireMessage::Text(
+            serde_json::to_string(&event).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+        let _ = ws.next().await;
+    });
+
+    let voice = client.voice().await.unwrap();
+    let (mut sender, receiver) = voice.split();
+    drop(receiver);
+    sender
+        .audio(&vec![0.0; voice::INPUT_SAMPLES])
+        .await
+        .unwrap();
+    drop(sender);
+
+    let voice = client.voice().await.unwrap();
+    let (sender, mut receiver) = voice.split();
+    drop(sender);
+    match tokio::time::timeout(Duration::from_secs(5), receiver.next())
+        .await
+        .unwrap()
+        .unwrap()
+    {
+        VoiceEvent::Control(event) => assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            serde_json::to_value(&VoiceControl::Done { id: 3 }).unwrap()
+        ),
+        other => panic!("expected a control event, got {other:?}"),
+    }
+    drop(receiver);
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn dropping_both_voice_halves_closes_the_websocket() {
+    let (socket, client) = endpoint().await;
+    let endpoint = client.0.clone();
+    let peer = tokio::spawn(async move {
+        let mut ws = voice_socket(&socket, &endpoint).await;
+        let next = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("connection stayed open");
+        assert!(
+            !matches!(next, Some(Ok(_))),
+            "unexpected frame after dropping both halves"
+        );
+    });
+
+    let voice = client.voice().await.unwrap();
+    let (sender, receiver) = voice.split();
+    drop(sender);
+    drop(receiver);
     peer.await.unwrap();
 }

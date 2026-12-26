@@ -202,7 +202,11 @@ async fn authenticate(State(auth): State<Arc<Auth>>, request: Request, next: Nex
 type App = Arc<Sessions>;
 
 fn api() -> Router<App> {
-    Router::new()
+    let routes = Router::new();
+    let routes = routes
+        .route(celeste_protocol::voice::PATH, get(crate::voice::upgrade))
+        .layer(Extension(Arc::new(crate::voice::Service::default())));
+    routes
         .route(AUTH, get(|| async { StatusCode::UNAUTHORIZED }))
         .route(WORKSPACES, get(workspaces).post(create_workspace))
         .route(

@@ -82,12 +82,12 @@ impl Client {
             timeout(Duration::from_secs(10), self.connect())
                 .await
                 .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
-        let mut request = if path == LIVE {
-            let request = format!("ws://{}{LIVE}", self.host())
+        let mut request = if is_websocket(path) {
+            let request = format!("ws://{}{path}", self.host())
                 .into_client_request()
                 .map_err(|_| Error::Protocol)?;
             let mut request = request.map(|_| Full::default());
-            *request.uri_mut() = LIVE.parse().map_err(|_| Error::Protocol)?;
+            *request.uri_mut() = path.parse().map_err(|_| Error::Protocol)?;
             request
         } else {
             Request::builder()
@@ -130,7 +130,7 @@ impl Client {
                 serde_json::from_slice::<String>(&bytes).unwrap_or_else(|_| status.to_string());
             return Err(Error::Server(message));
         }
-        if path == LIVE
+        if is_websocket(path)
             || ((path == COMPLETIONS || path == TURNS)
                 && !header(&reply.response, "content-type")?.starts_with("text/event-stream"))
         {
@@ -138,4 +138,8 @@ impl Client {
         }
         Ok(reply)
     }
+}
+
+fn is_websocket(path: &str) -> bool {
+    path == LIVE || path == celeste_protocol::voice::PATH
 }

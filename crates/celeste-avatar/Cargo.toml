@@ -1,0 +1,27 @@
+[package]
+name = "celeste-avatar"
+version.workspace = true
+edition.workspace = true
+default-run = "celeste-avatar"
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "celeste-avatar"
+required-features = ["bevy"]
+
+[features]
+default = []
+bevy = ["dep:bevy", "dep:celeste-client", "dep:tokio", "dep:anyhow"]
+
+[dependencies]
+anyhow = { version = "1", optional = true }
+bevy = { version = "0.20.1", default-features = false, features = ["default_app", "2d_api", "bevy_render", "bevy_core_pipeline", "bevy_sprite_render", "bevy_winit", "default_font", "multi_threaded", "webgl2", "png", "ui_bevy_render"], optional = true }
+celeste-client = { workspace = true, optional = true, features = ["audio"] }
+tokio = { workspace = true, optional = true }
+unicode-normalization = "0.1"
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+png = "0.18"

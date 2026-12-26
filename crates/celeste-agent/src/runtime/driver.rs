@@ -1031,7 +1031,9 @@ impl Driver {
                  work.",
             )));
         }
-        if opening && let Some(context) = &self.agent.context {
+        if let Some(context) = &self.agent.context
+            && (opening || context.every_round())
+        {
             // The turn's facts travel with this request and no other: the
             // transcript keeps what the user and the model said, so the model
             // is never handed an old clock as though it were the current one.

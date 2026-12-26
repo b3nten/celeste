@@ -2,7 +2,7 @@
 
 use crate::{config::NamedModel, server::Resolver};
 use celeste_core::{
-    CompletionRequest, Message, ResponseFormat, Role, ToolCall, ToolContext, ToolSpec,
+    CompletionRequest, Message, Reasoning, ResponseFormat, Role, ToolCall, ToolContext, ToolSpec,
 };
 use celeste_protocol::ReviewDecision;
 use serde::Deserialize;
@@ -233,8 +233,10 @@ fn build_request(request: &ReviewRequest) -> CompletionRequest {
     let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
     let mut completion = CompletionRequest::user(text)
         .with_system(INSTRUCTION)
+        .with_reasoning(Reasoning::Low)
         .with_response_format(ResponseFormat::schema("approval_review", schema));
-    completion.sampling.max_tokens = Some(512);
+    // Some providers count hidden reasoning against the same limit as the JSON verdict.
+    completion.sampling.max_tokens = Some(4096);
     completion
 }
 
@@ -384,7 +386,8 @@ mod tests {
             completion.response_format,
             Some(ResponseFormat::Schema { .. })
         ));
-        assert_eq!(completion.sampling.max_tokens, Some(512));
+        assert_eq!(completion.reasoning, Some(Reasoning::Low));
+        assert_eq!(completion.sampling.max_tokens, Some(4096));
         let text = completion.messages[0].text();
         assert!(text.contains("more chars"));
         assert!(text.contains("unsandboxed command requested"));

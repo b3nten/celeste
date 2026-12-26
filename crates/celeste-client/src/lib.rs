@@ -1,11 +1,22 @@
 //! Authenticated loopback client. `Client::local()?.model(provider, name)` is
 //! a normal `celeste_core::Model`; it never needs the provider's API key.
+mod assistant;
 mod connection;
 mod live;
 mod turn;
+mod voice;
 
+pub use assistant::{
+    Assistant, AssistantBuilder, AssistantEvent, AssistantEvents, AssistantHandle,
+};
+#[cfg(feature = "audio")]
+pub use assistant::{AudioHandle, AudioOptions};
 use async_trait::async_trait;
+#[cfg(feature = "audio")]
+pub use celeste_audio::Mode as AudioMode;
+pub use celeste_core::Reasoning;
 use celeste_core::{CompletionRequest, CompletionStream, Model, ModelError, ModelSpec, StreamItem};
+pub use celeste_protocol::voice::{RealtimeOptions, ServerTool};
 pub use celeste_protocol::{
     Approval, CancelScope, Checkpoint, ClientCommand, Command, CompactionId, CompactionOutcome,
     CompactionRecord, ConfiguredEntry, Endpoint, Event, EventKind, History, HistoryItem,
@@ -28,6 +39,7 @@ use tokio_util::{
     io::StreamReader,
 };
 pub use turn::TurnStream;
+pub use voice::{RealtimeState, Voice, VoiceEvent, VoiceReceiver, VoiceSender};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
